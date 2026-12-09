@@ -16,6 +16,82 @@
         </header>
 
         <div class="main-content">
+            <div class="results-panel">
+                <div class="map-container">
+                    <h3>Carte des résultats</h3>
+                    <div class="address-search">
+                        <input type="text" id="addressInput" placeholder="Rechercher une adresse..." autocomplete="off">
+                        <button type="button" id="searchAddressBtn" class="btn btn-secondary">
+                            <i class="fas fa-search"></i>
+                        </button>
+                        <div id="addressSuggestions" class="address-suggestions" style="display: none;"></div>
+                    </div>
+                    <div id="map"></div>
+                    <div class="map-info">
+                        <p><i class="fas fa-info-circle"></i> Clic droit sur un marqueur pour ouvrir OSM ou Street View</p>
+                    </div>
+                </div>
+
+                <div class="results-info">
+                    <div id="resultsCount" class="results-count"></div>
+                    <div id="loadingIndicator" class="loading" style="display:none;">
+                        <i class="fas fa-spinner fa-spin"></i> Recherche en cours...
+                    </div>
+                </div>
+
+                <div class="results-list" id="resultsListContainer" style="display:none;">
+                    <!-- Résultats principaux -->
+                    <div class="main-results-section">
+                        <h4>🎯 Résultats de la recherche</h4>
+                        <div class="results-table-container">
+                            <table id="mainResultsTable">
+                                <thead>
+                                    <tr>
+                                        <th>Nom</th>
+                                        <th>Type</th>
+                                        <th>Catégorie OSM</th>
+                                        <th>Coordonnées</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="mainResultsTableBody">
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Éléments compléments -->
+                    <div class="complement-results-section" id="complementResultsSection" style="display:none;">
+                        <h4>📍 Éléments de référence (compléments)</h4>
+                        <div class="results-table-container">
+                            <table id="complementResultsTable">
+                                <thead>
+                                    <tr>
+                                        <th>Rôle</th>
+                                        <th>Nom</th>
+                                        <th>Type</th>
+                                        <th>Catégorie OSM</th>
+                                        <th>Coordonnées</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="complementResultsTableBody">
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="export-section">
+                    <h3>Export des résultats</h3>
+                    <button id="downloadReport" class="btn btn-success" style="display:none;">
+                        <i class="fas fa-download"></i> Télécharger le rapport JSON
+                    </button>
+                    <button id="downloadCSV" class="btn btn-success" style="display:none;">
+                        <i class="fas fa-file-csv"></i> Télécharger CSV
+                    </button>
+                </div>
+            </div>
             <div class="search-panel">
                 <form id="searchForm">
                     <!-- Mode proximité croisée uniquement -->
@@ -106,83 +182,6 @@
                     <div id="queryDisplay" class="query-display"></div>
                     <button type="button" id="copyQuery" class="btn btn-secondary">
                         <i class="fas fa-copy"></i> Copier la requête
-                    </button>
-                </div>
-            </div>
-
-            <div class="results-panel">
-                <div class="map-container">
-                    <h3>Carte des résultats</h3>
-                    <div class="address-search">
-                        <input type="text" id="addressInput" placeholder="Rechercher une adresse..." autocomplete="off">
-                        <button type="button" id="searchAddressBtn" class="btn btn-secondary">
-                            <i class="fas fa-search"></i>
-                        </button>
-                        <div id="addressSuggestions" class="address-suggestions" style="display: none;"></div>
-                    </div>
-                    <div id="map"></div>
-                    <div class="map-info">
-                        <p><i class="fas fa-info-circle"></i> Clic droit sur un marqueur pour ouvrir OSM ou Street View</p>
-                    </div>
-                </div>
-
-                <div class="results-info">
-                    <div id="resultsCount" class="results-count"></div>
-                    <div id="loadingIndicator" class="loading" style="display:none;">
-                        <i class="fas fa-spinner fa-spin"></i> Recherche en cours...
-                    </div>
-                </div>
-
-                <div class="results-list" id="resultsListContainer" style="display:none;">
-                    <!-- Résultats principaux -->
-                    <div class="main-results-section">
-                        <h4>🎯 Résultats de la recherche</h4>
-                        <div class="results-table-container">
-                            <table id="mainResultsTable">
-                                <thead>
-                                    <tr>
-                                        <th>Nom</th>
-                                        <th>Type</th>
-                                        <th>Catégorie OSM</th>
-                                        <th>Coordonnées</th>
-                                        <th>Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="mainResultsTableBody">
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    <!-- Éléments compléments -->
-                    <div class="complement-results-section" id="complementResultsSection" style="display:none;">
-                        <h4>📍 Éléments de référence (compléments)</h4>
-                        <div class="results-table-container">
-                            <table id="complementResultsTable">
-                                <thead>
-                                    <tr>
-                                        <th>Rôle</th>
-                                        <th>Nom</th>
-                                        <th>Type</th>
-                                        <th>Catégorie OSM</th>
-                                        <th>Coordonnées</th>
-                                        <th>Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="complementResultsTableBody">
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="export-section">
-                    <h3>Export des résultats</h3>
-                    <button id="downloadReport" class="btn btn-success" style="display:none;">
-                        <i class="fas fa-download"></i> Télécharger le rapport JSON
-                    </button>
-                    <button id="downloadCSV" class="btn btn-success" style="display:none;">
-                        <i class="fas fa-file-csv"></i> Télécharger CSV
                     </button>
                 </div>
             </div>

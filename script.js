@@ -747,26 +747,9 @@ function buildOverpassQuery(conditions) {
         const defaultLoc = config.defaultLocation;
         const area = `(around:${distance},${defaultLoc.lat},${defaultLoc.lon})`;
         
-        // Construire la requête pour cette condition
-        let conditionQuery = '';
-        
-        if (types && types.length > 0) {
-            // Recherche avec types spécifiques sélectionnés (OU entre les types)
-            types.forEach(type => {
-                conditionQuery += `  node["${category}"="${type}"]${area};\n`;
-                conditionQuery += `  way["${category}"="${type}"]${area};\n`;
-                conditionQuery += `  relation["${category}"="${type}"]${area};\n`;
-            });
-        } else {
-            // Recherche par catégorie seulement (tous les types)
-            conditionQuery = `  node["${category}"]${area};\n`;
-            conditionQuery += `  way["${category}"]${area};\n`;
-            conditionQuery += `  relation["${category}"]${area};\n`;
-        }
-        
-        // Ajouter le filtre par nom si spécifié
+        // Construire le filtre par nom si spécifié
+        let nameFilter = '';
         if (nameMode && nameValue && nameValue.trim()) {
-            let nameFilter = '';
             switch (nameMode) {
                 case 'exact':
                     nameFilter = `["name"="${nameValue}"]`;
@@ -778,16 +761,17 @@ function buildOverpassQuery(conditions) {
                     nameFilter = `["name"~"^${nameValue}",i]`;
                     break;
             }
-            
-            if (nameFilter) {
-                conditionQuery = conditionQuery.replace(/\](\(around:[^)]+\));/g, `]${nameFilter}$1;`);
-            }
         }
         
-        query += conditionQuery;
+        if (types && types.length > 0) {
+            const typesRegex = types.join('|');
+            query += `  nwr["${category}"~"^(${typesRegex})$"]${nameFilter}${area};\n`;
+        } else {
+            query += `  nwr["${category}"]${nameFilter}${area};\n`;
+        }
     });
     
-    query += ');\nout geom;';
+    query += ');\nout center;';
     
     return query;
 }
@@ -881,6 +865,7 @@ function displayResults(data) {
             lat = element.center.lat;
             lon = element.center.lon;
         } else {
+            // Coordonnées non trouvées, on ignore l'élément
             return;
         }
         
@@ -1344,10 +1329,9 @@ function generateCSV(elements) {
         if (element.type === 'node') {
             lat = element.lat;
             lon = element.lon;
-        } else if (element.type === 'way' && element.geometry) {
-            const coords = element.geometry;
-            lat = coords.reduce((sum, coord) => sum + coord.lat, 0) / coords.length;
-            lon = coords.reduce((sum, coord) => sum + coord.lon, 0) / coords.length;
+        } else if (element.center) { // Pour les ways et relations
+            lat = element.center.lat;
+            lon = element.center.lon;
         }
         
         const tagsStr = JSON.stringify(tags).replace(/"/g, '""');
@@ -1900,10 +1884,15 @@ function initializeBboxControls() {
     drawBboxBtn.addEventListener('click', startBboxDrawing);
     clearBboxBtn.addEventListener('click', clearBoundingBox);
     
-    // Événements de la carte pour le dessin
+    // Événements de la carte pour le dessin (souris)
     map.on('mousedown', onMapMouseDown);
     map.on('mousemove', onMapMouseMove);
     map.on('mouseup', onMapMouseUp);
+
+    // Événements de la carte pour le dessin (tactile)
+    map.on('touchstart', onMapTouchStart);
+    map.on('touchmove', onMapTouchMove);
+    map.on('touchend', onMapTouchEnd);
 }
 
 // Commencer le dessin de bounding box
@@ -1985,6 +1974,62 @@ function onMapMouseUp(e) {
     const endLatLng = e.latlng;
     finalizeBoundingBox(startLatLng, endLatLng);
     
+    startLatLng = null;
+}
+
+// Gérer le début du dessin (touchstart)
+function onMapTouchStart(e) {
+    if (!drawingMode) return;
+    e.preventDefault(); // Empêcher les événements de souris
+
+    isDrawing = true;
+    startLatLng = e.latlng; // Utiliser e.latlng fourni par Leaflet
+
+    // Empêcher le déplacement de la carte pendant le dessin
+    map.dragging.disable();
+    map.touchZoom.disable();
+}
+
+// Gérer le mouvement du doigt (touchmove)
+function onMapTouchMove(e) {
+    if (!drawingMode || !isDrawing || !startLatLng) return;
+    e.preventDefault();
+
+    // Supprimer le rectangle temporaire s'il existe
+    if (bboxRectangle) {
+        map.removeLayer(bboxRectangle);
+    }
+
+    const currentLatLng = e.latlng; // Utiliser e.latlng fourni par Leaflet
+
+    // Créer un nouveau rectangle temporaire
+    const bounds = L.latLngBounds(startLatLng, currentLatLng);
+    bboxRectangle = L.rectangle(bounds, {
+        color: '#ff7800',
+        weight: 2,
+        fillOpacity: 0.1
+    }).addTo(map);
+}
+
+// Gérer la fin du dessin (touchend)
+function onMapTouchEnd(e) {
+    if (!drawingMode || !isDrawing || !startLatLng) return;
+    e.preventDefault();
+
+    isDrawing = false;
+    drawingMode = false;
+
+    // Réactiver les contrôles de la carte
+    map.dragging.enable();
+    map.touchZoom.enable();
+
+    // Restaurer le curseur
+    map.getContainer().style.cursor = '';
+
+    // Finaliser la bounding box
+    const endLatLng = e.latlng; // Utiliser e.latlng fourni par Leaflet
+    finalizeBoundingBox(startLatLng, endLatLng);
+
     startLatLng = null;
 }
 
@@ -2387,10 +2432,9 @@ function buildMainSearchQuery(mainSearch) {
     }
     
     if (types && types.length > 0) {
-        // Recherche avec types spécifiques sélectionnés
-        types.forEach(type => {
-            query += `  nwr[${category}=${type}]${nameFilter};\n`;
-        });
+        // Recherche avec types spécifiques sélectionnés en utilisant une regex
+        const typesRegex = types.join('|');
+        query += `  nwr["${category}"~"^(${typesRegex})$"]${nameFilter};\n`;
     } else {
         // Recherche par catégorie seulement
         query += `  nwr[${category}]${nameFilter};\n`;
