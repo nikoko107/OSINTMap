@@ -1,3 +1,6 @@
+// Version de l'application (affichée dans l'en-tête)
+const APP_VERSION = '1.1.0';
+
 // Configuration globale
 let config = {};
 let map = null;
@@ -10,6 +13,9 @@ let bboxRectangle = null;
 
 // Initialisation de l'application
 document.addEventListener('DOMContentLoaded', async () => {
+    const versionEl = document.getElementById('appVersion');
+    if (versionEl) versionEl.textContent = `v${APP_VERSION}`;
+
     try {
         // Charger la configuration
         await loadConfig();

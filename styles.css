@@ -37,6 +37,19 @@ header p {
     opacity: 0.9;
 }
 
+/* Numéro de version à côté du titre */
+.app-version {
+    display: inline-block;
+    vertical-align: middle;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.2);
+    text-shadow: none;
+    letter-spacing: 0.5px;
+}
+
 /* Layout principal */
 .main-content {
     display: grid;
