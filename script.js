@@ -1,5 +1,5 @@
 // Version de l'application (affichée dans l'en-tête)
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 // Configuration globale
 let config = {};
@@ -260,6 +260,7 @@ async function loadConfig() {
                 "label": "Transport ferroviaire",
                 "types": {
                     "station": "Gare",
+                    "subway_station": "Station de métro",
                     "halt": "Halte",
                     "tram_stop": "Arrêt de tram",
                     "subway_entrance": "Entrée de métro",
@@ -448,7 +449,16 @@ function updateTypesContainer(categorySelect) {
         
         const label = document.createElement('label');
         label.htmlFor = checkbox.id;
-        label.textContent = `${types[typeKey]} (${selectedCategory}=${typeKey})`;
+        label.textContent = `${types[typeKey]} (${formatFilter(getTypeFilter(selectedCategory, typeKey))})`;
+        
+        // Autres formes d'enregistrement cherchées avec l'option « équivalents »
+        const equivalents = getTypeEquivalents(selectedCategory, typeKey);
+        if (equivalents.length > 0) {
+            const eq = document.createElement('span');
+            eq.className = 'type-eq';
+            eq.textContent = ` ou ${equivalents.map(formatFilter).join(' ou ')}`;
+            label.appendChild(eq);
+        }
         
         checkboxDiv.appendChild(checkbox);
         checkboxDiv.appendChild(label);
@@ -595,6 +605,82 @@ const ROLE_COLORS = {
     complement4: '#7b4fd6', // Complément 4 : violet
     complement5: '#e6b800'  // Complément 5 : jaune
 };
+
+// Types dont le tag OSM réel diffère de « catégorie=type »
+// (clé "catégorie/type" -> filtre Overpass utilisé à la place)
+const TYPE_FILTERS = {
+    'amenity/church': '["amenity"="place_of_worship"]["religion"="christian"]',
+    'amenity/mosque': '["amenity"="place_of_worship"]["religion"="muslim"]',
+    'highway/bridge': '["highway"]["bridge"]["bridge"!="no"]',
+    'highway/tunnel': '["highway"]["tunnel"]["tunnel"!="no"]',
+    'shop/pharmacy': '["amenity"="pharmacy"]',
+    'landuse/airport': '["aeroway"="aerodrome"]',
+    'building/apartment': '["building"="apartments"]',
+    'leisure/tennis': '["leisure"="pitch"]["sport"="tennis"]',
+    'leisure/basketball': '["leisure"="pitch"]["sport"="basketball"]',
+    'leisure/football': '["leisure"="pitch"]["sport"="soccer"]',
+    'leisure/swimming_pool_private': '["leisure"="swimming_pool"]["access"="private"]',
+    'natural/forest': '["landuse"="forest"]',
+    'railway/station': '["railway"="station"]["station"!="subway"]',
+    'railway/subway_station': '["railway"="station"]["station"="subway"]'
+};
+
+// Autres façons d'enregistrer le même lieu dans OSM (option « équivalents »)
+const TYPE_EQUIVALENTS = {
+    'tourism/hotel': ['["building"="hotel"]'],
+    'building/hotel': ['["tourism"="hotel"]'],
+    'amenity/school': ['["building"="school"]'],
+    'building/school': ['["amenity"="school"]'],
+    'amenity/university': ['["building"="university"]'],
+    'building/university': ['["amenity"="university"]'],
+    'amenity/hospital': ['["building"="hospital"]'],
+    'building/hospital': ['["amenity"="hospital"]'],
+    'amenity/fire_station': ['["building"="fire_station"]'],
+    'building/fire_station': ['["amenity"="fire_station"]'],
+    'amenity/police': ['["building"="police"]'],
+    'building/police': ['["amenity"="police"]'],
+    'amenity/library': ['["building"="library"]'],
+    'building/library': ['["amenity"="library"]'],
+    'amenity/cinema': ['["building"="cinema"]'],
+    'building/cinema': ['["amenity"="cinema"]'],
+    'amenity/theatre': ['["building"="theatre"]'],
+    'building/theatre': ['["amenity"="theatre"]'],
+    'amenity/church': ['["building"~"^(church|cathedral|chapel)$"]'],
+    'building/church': ['["amenity"="place_of_worship"]["religion"="christian"]'],
+    'amenity/mosque': ['["building"="mosque"]'],
+    'building/mosque': ['["amenity"="place_of_worship"]["religion"="muslim"]'],
+    'tourism/museum': ['["building"="museum"]'],
+    'building/museum': ['["tourism"="museum"]'],
+    'leisure/stadium': ['["building"="stadium"]'],
+    'building/stadium': ['["leisure"="stadium"]'],
+    'railway/station': ['["building"="train_station"]'],
+    'building/train_station': ['["railway"="station"]["station"!="subway"]'],
+    'railway/subway_station': ['["public_transport"="station"]["subway"="yes"]'],
+    'military/barracks': ['["building"="barracks"]'],
+    'natural/forest': ['["natural"="wood"]']
+};
+
+// Filtre Overpass principal d'un type
+function getTypeFilter(category, type) {
+    return TYPE_FILTERS[`${category}/${type}`] || `["${category}"="${type}"]`;
+}
+
+// Filtres équivalents d'un type (vide si aucun)
+function getTypeEquivalents(category, type) {
+    return TYPE_EQUIVALENTS[`${category}/${type}`] || [];
+}
+
+// Filtre Overpass lisible : ["a"="b"]["c"!="d"] -> a=b + c≠d
+function formatFilter(filter) {
+    return filter
+        .replace(/^\[|\]$/g, '')
+        .split('][')
+        .map(part => part
+            .replace(/"/g, '')
+            .replace('!=', '≠')
+            .replace('~^(', '=').replace(')$', '').replace(/\|/g, '/'))
+        .join(' + ');
+}
 
 // Échapper un texte avant de l'insérer dans du HTML
 function escapeHtml(value) {
@@ -765,14 +851,61 @@ function computeNearestDistances(elements) {
     });
 }
 
+// Vérifier qu'un élément OSM correspond à un filtre Overpass simple
+function matchesFilter(tags, filter) {
+    const parts = [...filter.matchAll(/\["([^"]+)"(?:(!=|=|~)"([^"]*)")?\]/g)];
+    return parts.length > 0 && parts.every(([, key, op, value]) => {
+        const tag = tags[key];
+        if (!op) return tag !== undefined;
+        if (op === '=') return tag === value;
+        if (op === '!=') return tag !== value;
+        return tag !== undefined && new RegExp(value).test(tag);
+    });
+}
+
+// Identifier ce qu'est un élément d'après les critères de son rôle
+// (reconnaît les tags corrigés et les équivalents, ex. station de métro, église)
+function identifyElement(element) {
+    const tags = element.tags || {};
+    const role = element.elementType;
+    let search = null;
+    if (lastSearch) {
+        search = role === 'main'
+            ? lastSearch.mainSearch
+            : lastSearch.complements[parseInt(String(role).replace('complement', ''), 10) - 1];
+    }
+    if (search && search.types && search.types.length > 0) {
+        for (const type of search.types) {
+            const filters = [getTypeFilter(search.category, type), ...getTypeEquivalents(search.category, type)];
+            const matched = filters.find(f => matchesFilter(tags, f));
+            if (matched) {
+                return {
+                    category: search.category,
+                    type,
+                    label: config.categories[search.category]?.types[type] || type,
+                    tagText: formatFilter(matched)
+                };
+            }
+        }
+    }
+    // Par défaut : première catégorie connue présente dans les tags
+    const category = Object.keys(tags).find(key => config.categories[key]) || '';
+    const type = tags[category] || '';
+    return {
+        category,
+        type,
+        label: config.categories[category]?.types[type] || type || 'Non spécifié',
+        tagText: category ? `${category}=${type}` : ''
+    };
+}
+
 // Contenu du popup d'un élément (texte OSM échappé)
 function buildPopupContent(element) {
     const tags = element.tags || {};
     const role = element.elementType;
     const lat = element.calculatedLat;
     const lon = element.calculatedLon;
-    const category = Object.keys(tags).find(key => config.categories[key]) || 'Inconnu';
-    const type = tags[category] || 'Non spécifié';
+    const identity = identifyElement(element);
     const color = ROLE_COLORS[role] || ROLE_COLORS.main;
 
     let distancesHtml = '';
@@ -793,8 +926,8 @@ function buildPopupContent(element) {
     return `
         <div>
             <h4>${escapeHtml(tags.name || 'Sans nom')}</h4>
-            <p><strong>Type :</strong> ${escapeHtml(type)}</p>
-            <p><strong>Catégorie :</strong> ${escapeHtml(category)}</p>
+            <p><strong>Type :</strong> ${escapeHtml(identity.label)}</p>
+            <p><strong>Tag OSM :</strong> ${escapeHtml(identity.tagText || 'Inconnu')}</p>
             <p><strong>Rôle :</strong> <span style="color: ${color}; font-weight: bold;">${escapeHtml(getElementTypeLabel(role))}</span></p>
             ${distancesHtml}
             <p><strong>Coordonnées :</strong> ${lat.toFixed(6)}, ${lon.toFixed(6)}</p>
@@ -927,9 +1060,8 @@ function populateResultsList(elements) {
 function createResultRow(element, index, isComplement) {
     const tags = element.tags || {};
     const name = escapeHtml(tags.name || 'Sans nom');
-    const category = Object.keys(tags).find(key => config.categories[key]) || 'Inconnu';
-    const type = tags[category] || 'Non spécifié';
-    const typeLabel = escapeHtml(config.categories[category]?.types[type] || type);
+    const identity = identifyElement(element);
+    const typeLabel = escapeHtml(identity.label);
     const dot = `<span class="role-dot" style="background:${ROLE_COLORS[element.elementType] || ROLE_COLORS.main}"></span>`;
 
     const lat = element.calculatedLat;
@@ -958,7 +1090,7 @@ function createResultRow(element, index, isComplement) {
             <div class="result-type">${typeLabel}</div>
         </td>
         <td>
-            <div class="result-category">${escapeHtml(category)}=${escapeHtml(type)}</div>
+            <div class="result-category">${escapeHtml(identity.tagText || 'Inconnu')}</div>
         </td>
         <td>
             <div class="result-coords">${lat.toFixed(6)}, ${lon.toFixed(6)}</div>
@@ -1142,20 +1274,20 @@ function csvCell(value) {
 
 // Générer le contenu CSV
 function generateCSV(elements) {
-    const headers = ['Rôle', 'Libellé du rôle', 'ID', 'Type OSM', 'Nom', 'Catégorie', 'Sous-type', 'Latitude', 'Longitude', 'Plus proches (entre centres)', 'Tags'];
+    const headers = ['Rôle', 'Libellé du rôle', 'ID', 'Type OSM', 'Nom', 'Type', 'Tag OSM', 'Latitude', 'Longitude', 'Plus proches (entre centres)', 'Tags'];
     const lines = [headers.map(csvCell).join(',')];
 
     elements.forEach(element => {
         const tags = element.tags || {};
-        const category = Object.keys(tags).find(key => config.categories[key]) || '';
+        const identity = identifyElement(element);
         lines.push([
             element.elementType,
             getRoleLabel(element.elementType),
             element.id,
             element.type,
             tags.name || '',
-            category,
-            tags[category] || '',
+            identity.label,
+            identity.tagText,
             element.calculatedLat,
             element.calculatedLon,
             formatNearest(element),
@@ -1602,9 +1734,13 @@ function updateComplementHeaders() {
 
 // Collecter la recherche principale et les compléments
 function collectMainSearchAndComplements() {
+    const equivalentsBox = document.getElementById('includeEquivalents');
+    const includeEquivalents = equivalentsBox ? equivalentsBox.checked : true;
+    
     const result = {
         mainSearch: null,
-        complements: []
+        complements: [],
+        includeEquivalents
     };
     
     // Collecter la recherche principale
@@ -1628,7 +1764,8 @@ function collectMainSearchAndComplements() {
                 category,
                 types: selectedTypes,
                 nameMode,
-                nameValue
+                nameValue,
+                includeEquivalents
             };
         }
     }
@@ -1658,6 +1795,7 @@ function collectMainSearchAndComplements() {
                 types: selectedTypes,
                 nameMode,
                 nameValue,
+                includeEquivalents,
                 distance: parseInt(distance) || 100
             });
         }
@@ -1755,17 +1893,32 @@ function buildNameFilter(nameMode, nameValue) {
     }
 }
 
-// Sélecteurs Overpass d'un critère (catégorie, types, nom)
+// Sélecteurs Overpass d'un critère (catégorie, types, nom, équivalents)
 function buildSelectors(search) {
-    const { category, types, nameMode, nameValue } = search;
+    const { category, types, nameMode, nameValue, includeEquivalents } = search;
     const nameFilter = buildNameFilter(nameMode, nameValue);
-    if (types && types.length === 1) {
-        return [`nwr["${category}"="${types[0]}"]${nameFilter}`];
+    
+    if (!types || types.length === 0) {
+        return [`nwr["${category}"]${nameFilter}`];
     }
-    if (types && types.length > 1) {
-        return [`nwr["${category}"~"^(${types.join('|')})$"]${nameFilter}`];
-    }
-    return [`nwr["${category}"]${nameFilter}`];
+    
+    // Types simples (tag « catégorie=type », sans équivalent) : regroupés en un seul sélecteur
+    const plain = [];
+    const filters = [];
+    types.forEach(type => {
+        const key = `${category}/${type}`;
+        const equivalents = includeEquivalents ? getTypeEquivalents(category, type) : [];
+        if (!TYPE_FILTERS[key] && equivalents.length === 0) {
+            plain.push(type);
+        } else {
+            filters.push(getTypeFilter(category, type), ...equivalents);
+        }
+    });
+    if (plain.length === 1) filters.unshift(`["${category}"="${plain[0]}"]`);
+    if (plain.length > 1) filters.unshift(`["${category}"~"^(${plain.join('|')})$"]`);
+    
+    // Sans doublon
+    return [...new Set(filters)].map(filter => `nwr${filter}${nameFilter}`);
 }
 
 // Construire la requête d'un critère sans contrainte de proximité
