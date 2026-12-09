@@ -1,5 +1,5 @@
 // Version de l'application (affichée dans l'en-tête)
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 // Configuration globale
 let config = {};
@@ -7,6 +7,10 @@ let map = null;
 let complementCount = 0;
 let currentResults = [];
 let markersLayer = null;
+let circlesLayer = null;      // Rayons de distance autour des compléments
+let legendControl = null;     // Légende des couleurs
+let lastSearch = null;        // Critères de la dernière recherche lancée
+const MAX_COMPLEMENTS = 5;
 let drawingMode = false;
 let boundingBox = null;
 let bboxRectangle = null;
@@ -26,8 +30,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Initialiser les événements
         initializeEventListeners();
         
-        // Peupler les catégories initiales
-        populateCategories();
+        // Peupler les catégories de la recherche principale
+        populateCategorySelect(document.querySelector('.main-search .category'));
         
         console.log('Application OSINT initialisée avec succès');
     } catch (error) {
@@ -358,7 +362,8 @@ function initializeMap() {
             attribution: '© OpenStreetMap contributors'
         }).addTo(map);
         
-        // Créer un groupe de marqueurs
+        // Rayons de distance (sous les pastilles), puis pastilles
+        circlesLayer = L.layerGroup().addTo(map);
         markersLayer = L.layerGroup().addTo(map);
         
         console.log('Carte initialisée avec succès');
@@ -388,27 +393,8 @@ function initializeEventListeners() {
         // Initialiser l'interface après un délai
         setTimeout(() => {
             initializeBboxControls();
-            populateMainCategories();
             initializeAddressSearch();
         }, 100);
-}
-
-// Peupler les catégories dans le premier dropdown
-function populateCategories() {
-    const categorySelect = document.querySelector('.category');
-    if (!categorySelect) return;
-    
-    // Vider les options existantes sauf la première
-    categorySelect.innerHTML = '<option value="">Sélectionner une catégorie</option>';
-    
-    // Ajouter les catégories depuis la configuration
-    Object.keys(config.categories).forEach(categoryKey => {
-        const category = config.categories[categoryKey];
-        const option = document.createElement('option');
-        option.value = categoryKey;
-        option.textContent = category.label;
-        categorySelect.appendChild(option);
-    });
 }
 
 // Gérer les changements dans le formulaire
@@ -497,73 +483,6 @@ function updateNameInput(nameModeSelect) {
     }
 }
 
-// Ajouter une nouvelle condition
-function addCondition() {
-    conditionCount++;
-    
-    const conditionsContainer = document.getElementById('conditionsContainer');
-    const newConditionGroup = document.createElement('div');
-    newConditionGroup.className = 'condition-group';
-    newConditionGroup.id = `conditionGroup${conditionCount}`;
-    
-    newConditionGroup.innerHTML = `
-        <div class="condition" id="condition${conditionCount}">
-            <div class="condition-header">
-                <span class="condition-number">Condition ${conditionCount}</span>
-                <button type="button" class="remove-condition" onclick="removeCondition(${conditionCount})">
-                    <i class="fas fa-times"></i>
-                </button>
-            </div>
-            
-            <div class="condition-fields">
-                <div class="field-group">
-                    <label>Catégorie :</label>
-                    <select class="category" name="category${conditionCount}" required>
-                        <option value="">Sélectionner une catégorie</option>
-                    </select>
-                </div>
-                
-                <div class="field-group">
-                    <label>Types (sélection multiple) :</label>
-                    <div class="types-container" name="types${conditionCount}">
-                        <p class="no-types">Sélectionnez d'abord une catégorie</p>
-                    </div>
-                </div>
-                
-                <div class="field-group">
-                    <label>Recherche par nom (optionnel) :</label>
-                    <div class="name-search">
-                        <select class="name-mode" name="nameMode${conditionCount}">
-                            <option value="">Ignorer le nom</option>
-                            <option value="exact">Nom exact</option>
-                            <option value="contains">Contient</option>
-                            <option value="starts">Commence par</option>
-                        </select>
-                        <input type="text" class="name" name="name${conditionCount}" placeholder="Texte à rechercher" disabled>
-                    </div>
-                </div>
-                
-                <div class="field-group">
-                    <label>Distance de recherche :</label>
-                    <div class="distance-input">
-                        <input type="number" class="distance" name="distance${conditionCount}" min="1" max="50000" value="1000">
-                        <span class="unit">mètres</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
-    
-    conditionsContainer.appendChild(newConditionGroup);
-    
-    // Peupler les catégories pour la nouvelle condition
-    const newCategorySelect = newConditionGroup.querySelector('.category');
-    populateCategorySelect(newCategorySelect);
-    
-    // Afficher le bouton de suppression pour toutes les conditions sauf la première
-    updateRemoveButtons();
-}
-
 // Peupler un select de catégorie spécifique
 function populateCategorySelect(categorySelect) {
     categorySelect.innerHTML = '<option value="">Sélectionner une catégorie</option>';
@@ -577,95 +496,24 @@ function populateCategorySelect(categorySelect) {
     });
 }
 
-// Supprimer une condition
-function removeCondition(conditionNumber) {
-    const conditionGroup = document.getElementById(`conditionGroup${conditionNumber}`);
-    if (conditionGroup) {
-        conditionGroup.remove();
-        updateRemoveButtons();
-    }
-}
-
-// Mettre à jour la visibilité des boutons de suppression
-function updateRemoveButtons() {
-    const conditionGroups = document.querySelectorAll('.condition-group');
-    conditionGroups.forEach((group, index) => {
-        const removeBtn = group.querySelector('.remove-condition');
-        if (removeBtn) {
-            removeBtn.style.display = conditionGroups.length > 1 ? 'flex' : 'none';
-        }
-    });
-}
-
-// Effacer toutes les conditions
+// Effacer le formulaire et les résultats (la zone dessinée est conservée)
 function clearAllConditions() {
-    const conditionsContainer = document.getElementById('conditionsContainer');
-    conditionsContainer.innerHTML = `
-        <div class="condition-group" id="conditionGroup1">
-            <div class="condition" id="condition1">
-                <div class="condition-header">
-                    <span class="condition-number">Condition 1</span>
-                    <button type="button" class="remove-condition" onclick="removeCondition(1)" style="display:none;">
-                        <i class="fas fa-times"></i>
-                    </button>
-                </div>
-                
-                <div class="condition-fields">
-                    <div class="field-group">
-                        <label>Catégorie :</label>
-                        <select class="category" name="category1" required>
-                            <option value="">Sélectionner une catégorie</option>
-                        </select>
-                    </div>
-                    
-                    <div class="field-group">
-                        <label>Types (sélection multiple) :</label>
-                        <div class="types-container" name="types1">
-                            <p class="no-types">Sélectionnez d'abord une catégorie</p>
-                        </div>
-                    </div>
-                    
-                    <div class="field-group">
-                        <label>Recherche par nom (optionnel) :</label>
-                        <div class="name-search">
-                            <select class="name-mode" name="nameMode1">
-                                <option value="">Ignorer le nom</option>
-                                <option value="exact">Nom exact</option>
-                                <option value="contains">Contient</option>
-                                <option value="starts">Commence par</option>
-                            </select>
-                            <input type="text" class="name" name="name1" placeholder="Texte à rechercher" disabled>
-                        </div>
-                    </div>
-                    
-                    <div class="field-group">
-                        <label>Distance de recherche :</label>
-                        <div class="distance-input">
-                            <input type="number" class="distance" name="distance1" min="100" max="50000" value="1000">
-                            <span class="unit">mètres</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
+    const mainSearch = document.querySelector('.main-search');
+    const categorySelect = mainSearch.querySelector('.category');
+    categorySelect.value = '';
+    updateTypesContainer(categorySelect);
     
-    conditionCount = 1;
-    populateCategories();
+    const nameMode = mainSearch.querySelector('.name-mode');
+    nameMode.value = '';
+    updateNameInput(nameMode);
+    
+    // Supprimer tous les compléments
+    document.getElementById('complementsContainer').innerHTML = '';
+    complementCount = 0;
+    
     clearResults();
+    hideResultsList();
     document.getElementById('queryDisplay').textContent = '';
-}
-
-// Ajouter un opérateur logique
-function addOperator(operator) {
-    const queryDisplay = document.getElementById('queryDisplay');
-    const currentQuery = queryDisplay.textContent;
-    
-    if (currentQuery.trim()) {
-        queryDisplay.textContent = currentQuery + ' ' + operator + ' ';
-    } else {
-        queryDisplay.textContent = operator + ' ';
-    }
 }
 
 // Gérer la soumission du formulaire
@@ -675,8 +523,10 @@ async function handleFormSubmit(event) {
     try {
         showLoading(true);
         
-        // Construire la requête selon le nouveau style
-        const query = buildNewStyleQuery();
+        // Construire la requête à partir des critères
+        const searchData = collectMainSearchAndComplements();
+        const query = buildNewStyleQuery(searchData);
+        lastSearch = searchData;
         
         // Afficher la requête
         document.getElementById('queryDisplay').textContent = query;
@@ -688,7 +538,7 @@ async function handleFormSubmit(event) {
         displayResults(results);
         
         // Préparer les exports
-        prepareExports(results);
+        prepareExports();
         
     } catch (error) {
         console.error('Erreur lors de la recherche:', error);
@@ -696,84 +546,6 @@ async function handleFormSubmit(event) {
     } finally {
         showLoading(false);
     }
-}
-
-// Collecter toutes les conditions du formulaire (mode standard)
-function collectConditions() {
-    const conditions = [];
-    const conditionGroups = document.querySelectorAll('.condition-group');
-    
-    conditionGroups.forEach((group, index) => {
-        const condition = group.querySelector('.condition');
-        const conditionId = condition.id.replace('condition', '');
-        
-        const category = condition.querySelector('.category').value;
-        const distance = condition.querySelector('.distance').value;
-        
-        // Collecter les types sélectionnés (cases à cocher)
-        const selectedTypes = [];
-        const typeCheckboxes = condition.querySelectorAll('.types-container input[type="checkbox"]:checked');
-        typeCheckboxes.forEach(checkbox => {
-            selectedTypes.push(checkbox.value);
-        });
-        
-        // Collecter les informations de recherche par nom
-        const nameMode = condition.querySelector('.name-mode').value;
-        const nameValue = condition.querySelector('.name').value;
-        
-        if (category) {
-            conditions.push({
-                id: conditionId,
-                category,
-                types: selectedTypes,
-                nameMode,
-                nameValue,
-                distance: distance || 1000
-            });
-        }
-    });
-    
-    return conditions;
-}
-
-// Construire la requête Overpass (mode standard)
-function buildOverpassQuery(conditions) {
-    let query = '[out:json][timeout:25];\n(\n';
-    
-    conditions.forEach((condition, index) => {
-        const { category, types, nameMode, nameValue, distance } = condition;
-        
-        // Déterminer la zone de recherche
-        const defaultLoc = config.defaultLocation;
-        const area = `(around:${distance},${defaultLoc.lat},${defaultLoc.lon})`;
-        
-        // Construire le filtre par nom si spécifié
-        let nameFilter = '';
-        if (nameMode && nameValue && nameValue.trim()) {
-            switch (nameMode) {
-                case 'exact':
-                    nameFilter = `["name"="${nameValue}"]`;
-                    break;
-                case 'contains':
-                    nameFilter = `["name"~"${nameValue}",i]`;
-                    break;
-                case 'starts':
-                    nameFilter = `["name"~"^${nameValue}",i]`;
-                    break;
-            }
-        }
-        
-        if (types && types.length > 0) {
-            const typesRegex = types.join('|');
-            query += `  nwr["${category}"~"^(${typesRegex})$"]${nameFilter}${area};\n`;
-        } else {
-            query += `  nwr["${category}"]${nameFilter}${area};\n`;
-        }
-    });
-    
-    query += ');\nout center;';
-    
-    return query;
 }
 
 // Exécuter la requête Overpass
@@ -824,255 +596,288 @@ const ROLE_COLORS = {
     complement5: '#e6b800'  // Complément 5 : jaune
 };
 
+// Échapper un texte avant de l'insérer dans du HTML
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Échapper un texte pour une chaîne Overpass entre guillemets
+function escapeOverpassString(value) {
+    return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+// Échapper les caractères spéciaux d'une expression régulière
+function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Libellé court d'un critère : types choisis, sinon catégorie
+function getShortDescription(search) {
+    if (!search) return '';
+    const cat = config.categories[search.category];
+    if (search.types && search.types.length > 0) {
+        return search.types.map(t => cat?.types[t] || t).join(', ');
+    }
+    return cat?.label || search.category;
+}
+
+// Libellé d'un rôle (principal ou complément N) d'après la dernière recherche
+function getRoleLabel(role) {
+    if (!lastSearch) return role;
+    if (role === 'main') return getShortDescription(lastSearch.mainSearch);
+    const index = parseInt(role.replace('complement', ''), 10) - 1;
+    return getShortDescription(lastSearch.complements[index]) || `Complément ${index + 1}`;
+}
+
+// Distance en mètres entre deux éléments affichés (centre à centre)
+function distanceBetween(a, b) {
+    return map.distance([a.calculatedLat, a.calculatedLon], [b.calculatedLat, b.calculatedLon]);
+}
+
 // Afficher les résultats sur la carte
 function displayResults(data) {
-    // Effacer les marqueurs existants
-    markersLayer.clearLayers();
-    
+    clearMapLayers();
+
     const elements = data.elements || [];
-    currentResults = elements;
-    
-    // Créer les marqueurs et compter les éléments valides
-    const bounds = [];
-    let validElementsCount = 0;
     const validElements = [];
-    
-    // Couleurs des pastilles par rôle
-    const markerColors = ROLE_COLORS;
-    
+    const bounds = [];
+
     // Le rôle est donné par les marqueurs "role_marker" insérés dans la requête
     let currentRole = 'main';
     const seen = new Set();
-    
-    elements.forEach((element, index) => {
+
+    elements.forEach(element => {
         if (element.type === 'role_marker') {
             currentRole = (element.tags && element.tags.role) || 'main';
             return;
         }
-        
+
         // Un même élément peut sortir dans plusieurs jeux : garder le premier rôle
         const key = `${element.type}/${element.id}`;
         if (seen.has(key)) return;
         seen.add(key);
-        
-        let lat, lon;
-        
+
         // Coordonnées : nodes directement, ways/relations via le centre (out center)
+        let lat, lon;
         if (element.type === 'node') {
             lat = element.lat;
             lon = element.lon;
         } else if (element.center) {
             lat = element.center.lat;
             lon = element.center.lon;
-        } else {
-            // Coordonnées non trouvées, on ignore l'élément
-            return;
         }
-        
-        if (lat && lon) {
-            validElementsCount++;
-            bounds.push([lat, lon]);
-            
-            // Ajouter les coordonnées à l'élément pour la liste
-            element.calculatedLat = lat;
-            element.calculatedLon = lon;
-            
-            const elementType = currentRole;
-            element.elementType = elementType;
-            
-            validElements.push(element);
-            
-            const markerColor = markerColors[elementType] || markerColors.main;
-            
-            // Pastille colorée
-            const marker = L.circleMarker([lat, lon], {
-                radius: elementType === 'main' ? 8 : 6,
-                color: '#ffffff',
-                weight: 2,
-                fillColor: markerColor,
-                fillOpacity: 0.95
-            });
-            
-            // Créer le popup
-            const tags = element.tags || {};
-            const name = tags.name || 'Sans nom';
-            const category = Object.keys(tags).find(key => config.categories[key]) || 'Inconnu';
-            const type = tags[category] || 'Non spécifié';
-            
-            // Ajouter l'information du type d'élément dans le popup
-            const elementTypeLabel = getElementTypeLabel(elementType);
-            
-            const popupContent = `
-                <div>
-                    <h4>${name}</h4>
-                    <p><strong>Type:</strong> ${type}</p>
-                    <p><strong>Catégorie:</strong> ${category}</p>
-                    <p><strong>Rôle:</strong> <span style="color: ${markerColor}; font-weight: bold;">${elementTypeLabel}</span></p>
-                    <p><strong>Coordonnées:</strong> ${lat.toFixed(6)}, ${lon.toFixed(6)}</p>
-                    <div style="margin-top: 10px;">
-                        <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=18" target="_blank" style="margin-right: 10px;">
-                            <i class="fas fa-map"></i> Voir sur OSM
-                        </a>
-                        <a href="https://www.google.com/maps/@${lat},${lon},18z" target="_blank">
-                            <i class="fas fa-street-view"></i> Street View
-                        </a>
-                    </div>
-                </div>
-            `;
-            
-            marker.bindPopup(popupContent);
-            
-            // Stocker la référence de l'élément dans le marqueur
-            marker.elementData = element;
-            
-            // Ajouter le clic droit pour les liens
-            marker.on('contextmenu', () => {
-                window.open(`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=18`, '_blank');
-            });
-            
-            markersLayer.addLayer(marker);
-        }
+        if (lat === undefined || lon === undefined) return;
+
+        element.calculatedLat = lat;
+        element.calculatedLon = lon;
+        element.elementType = currentRole;
+        validElements.push(element);
+        bounds.push([lat, lon]);
     });
-    
-    // Afficher le nombre de résultats valides avec répartition par type
+
+    // Résultats principaux d'abord, puis compléments dans l'ordre (cohérence des index de zoom)
+    const roleOrder = role => role === 'main' ? 0 : parseInt(role.replace('complement', ''), 10);
+    validElements.sort((a, b) => roleOrder(a.elementType) - roleOrder(b.elementType));
+    validElements.forEach((el, i) => { el.resultIndex = i; });
+
+    // Distance du complément le plus proche, pour chaque résultat principal
+    computeNearestDistances(validElements);
+
+    // Rayons de distance autour des compléments
+    validElements.filter(el => el.elementType !== 'main').forEach(el => {
+        const index = parseInt(el.elementType.replace('complement', ''), 10) - 1;
+        const complement = lastSearch && lastSearch.complements[index];
+        if (!complement) return;
+        circlesLayer.addLayer(L.circle([el.calculatedLat, el.calculatedLon], {
+            radius: complement.distance,
+            color: ROLE_COLORS[el.elementType],
+            weight: 1,
+            dashArray: '4 4',
+            fillOpacity: 0.06,
+            interactive: false
+        }));
+    });
+
+    // Pastilles
+    validElements.forEach(element => {
+        const role = element.elementType;
+        const markerColor = ROLE_COLORS[role] || ROLE_COLORS.main;
+        const marker = L.circleMarker([element.calculatedLat, element.calculatedLon], {
+            radius: role === 'main' ? 8 : 6,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: markerColor,
+            fillOpacity: 0.95
+        });
+
+        marker.bindPopup(buildPopupContent(element));
+        marker.elementData = element;
+
+        // Clic droit : ouvrir OSM
+        marker.on('contextmenu', () => {
+            window.open(`https://www.openstreetmap.org/?mlat=${element.calculatedLat}&mlon=${element.calculatedLon}&zoom=18`, '_blank');
+        });
+
+        markersLayer.addLayer(marker);
+    });
+
+    // Résultats nettoyés : ce sont eux qui sont exportés
+    currentResults = validElements;
+
+    // Nombre de résultats avec répartition par rôle
     const resultsCount = document.getElementById('resultsCount');
-    const typeBreakdown = getResultsBreakdown(validElements);
-    resultsCount.innerHTML = `${validElementsCount} résultat(s) trouvé(s)<br><small>${typeBreakdown}</small>`;
+    resultsCount.innerHTML = `${validElements.length} résultat(s) trouvé(s)<br><small>${getResultsBreakdown(validElements)}</small>`;
     resultsCount.style.display = 'block';
-    
-    if (validElementsCount === 0) {
+
+    if (validElements.length === 0) {
         showError('Aucun résultat trouvé pour cette recherche');
         hideResultsList();
         return;
     }
-    
-    // Ajuster la vue de la carte pour inclure tous les marqueurs
-    if (bounds.length > 0) {
-        map.fitBounds(bounds, { padding: [20, 20] });
-    }
-    
-    // Résultats principaux d'abord, puis compléments (cohérence des index de zoom)
-    validElements.sort((a, b) => (a.elementType === 'main' ? 0 : 1) - (b.elementType === 'main' ? 0 : 1));
-    validElements.forEach((el, i) => { el.resultIndex = i; });
-    
-    // Afficher la liste des résultats
+
+    updateLegend();
+    map.fitBounds(bounds, { padding: [20, 20] });
     populateResultsList(validElements);
 }
 
-// Déterminer le type d'élément (principal ou complément)
-function determineElementType(element, searchData) {
+// Pour chaque résultat principal : distance au plus proche élément de chaque complément
+function computeNearestDistances(elements) {
+    const mains = elements.filter(el => el.elementType === 'main');
+    const complementCountInSearch = lastSearch ? lastSearch.complements.length : 0;
+
+    mains.forEach(main => {
+        main.nearest = [];
+        for (let i = 0; i < complementCountInSearch; i++) {
+            const role = `complement${i + 1}`;
+            let best = null;
+            elements.forEach(el => {
+                if (el.elementType !== role) return;
+                const d = distanceBetween(main, el);
+                if (!best || d < best.distance) best = { distance: d, name: el.tags?.name || '' };
+            });
+            main.nearest.push({ role, label: getRoleLabel(role), ...(best || { distance: null, name: '' }) });
+        }
+    });
+}
+
+// Contenu du popup d'un élément (texte OSM échappé)
+function buildPopupContent(element) {
     const tags = element.tags || {};
-    
-    // Vérifier si c'est un élément principal
-    if (searchData.mainSearch) {
-        const mainCategory = searchData.mainSearch.category;
-        const mainTypes = searchData.mainSearch.types || [];
-        
-        if (tags[mainCategory]) {
-            if (mainTypes.length === 0 || mainTypes.includes(tags[mainCategory])) {
-                // Vérifier aussi le nom si spécifié
-                if (searchData.mainSearch.nameMode && searchData.mainSearch.nameValue) {
-                    const nameValue = searchData.mainSearch.nameValue.toLowerCase();
-                    const elementName = (tags.name || '').toLowerCase();
-                    
-                    switch (searchData.mainSearch.nameMode) {
-                        case 'exact':
-                            if (elementName === nameValue) return 'main';
-                            break;
-                        case 'contains':
-                            if (elementName.includes(nameValue)) return 'main';
-                            break;
-                        case 'starts':
-                            if (elementName.startsWith(nameValue)) return 'main';
-                            break;
-                    }
-                } else {
-                    return 'main';
-                }
-            }
-        }
+    const role = element.elementType;
+    const lat = element.calculatedLat;
+    const lon = element.calculatedLon;
+    const category = Object.keys(tags).find(key => config.categories[key]) || 'Inconnu';
+    const type = tags[category] || 'Non spécifié';
+    const color = ROLE_COLORS[role] || ROLE_COLORS.main;
+
+    let distancesHtml = '';
+    if (role === 'main' && element.nearest && element.nearest.length > 0) {
+        const items = element.nearest.map(n => {
+            const dot = `<span class="role-dot" style="background:${ROLE_COLORS[n.role]}"></span>`;
+            const value = n.distance === null
+                ? 'aucun à proximité'
+                : `≈ ${Math.round(n.distance)} m${n.name ? ` (${escapeHtml(n.name)})` : ''}`;
+            return `<li>${dot}${escapeHtml(n.label)} : ${value}</li>`;
+        }).join('');
+        distancesHtml = `
+            <p style="margin-bottom: 2px;"><strong>Plus proches :</strong></p>
+            <ul class="popup-distances">${items}</ul>
+            <p class="popup-note">Distances mesurées entre centres.</p>`;
     }
-    
-    // Vérifier si c'est un élément de complément
-    for (let i = 0; i < searchData.complements.length; i++) {
-        const complement = searchData.complements[i];
-        const complementCategory = complement.category;
-        const complementTypes = complement.types || [];
-        
-        if (tags[complementCategory]) {
-            if (complementTypes.length === 0 || complementTypes.includes(tags[complementCategory])) {
-                // Vérifier aussi le nom si spécifié
-                if (complement.nameMode && complement.nameValue) {
-                    const nameValue = complement.nameValue.toLowerCase();
-                    const elementName = (tags.name || '').toLowerCase();
-                    
-                    switch (complement.nameMode) {
-                        case 'exact':
-                            if (elementName === nameValue) return `complement${i + 1}`;
-                            break;
-                        case 'contains':
-                            if (elementName.includes(nameValue)) return `complement${i + 1}`;
-                            break;
-                        case 'starts':
-                            if (elementName.startsWith(nameValue)) return `complement${i + 1}`;
-                            break;
-                    }
-                } else {
-                    return `complement${i + 1}`;
-                }
-            }
-        }
-    }
-    
-    // Par défaut, considérer comme élément principal
-    return 'main';
+
+    return `
+        <div>
+            <h4>${escapeHtml(tags.name || 'Sans nom')}</h4>
+            <p><strong>Type :</strong> ${escapeHtml(type)}</p>
+            <p><strong>Catégorie :</strong> ${escapeHtml(category)}</p>
+            <p><strong>Rôle :</strong> <span style="color: ${color}; font-weight: bold;">${escapeHtml(getElementTypeLabel(role))}</span></p>
+            ${distancesHtml}
+            <p><strong>Coordonnées :</strong> ${lat.toFixed(6)}, ${lon.toFixed(6)}</p>
+            <div style="margin-top: 10px;">
+                <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=18" target="_blank" rel="noopener" style="margin-right: 10px;">
+                    <i class="fas fa-map"></i> Voir sur OSM
+                </a>
+                <a href="https://www.google.com/maps/@${lat},${lon},18z" target="_blank" rel="noopener">
+                    <i class="fas fa-street-view"></i> Street View
+                </a>
+            </div>
+        </div>
+    `;
 }
 
-// Obtenir le libellé du type d'élément
+// Effacer pastilles, rayons et légende
+function clearMapLayers() {
+    if (markersLayer) markersLayer.clearLayers();
+    if (circlesLayer) circlesLayer.clearLayers();
+    if (legendControl) {
+        legendControl.remove();
+        legendControl = null;
+    }
+}
+
+// Légende des couleurs (en bas à droite de la carte)
+function updateLegend() {
+    if (legendControl) legendControl.remove();
+    if (!lastSearch) return;
+
+    legendControl = L.control({ position: 'bottomright' });
+    legendControl.onAdd = () => {
+        const div = L.DomUtil.create('div', 'map-legend');
+        let html = `<div class="legend-row"><span class="role-dot" style="background:${ROLE_COLORS.main}"></span>${escapeHtml(getRoleLabel('main'))}</div>`;
+        lastSearch.complements.forEach((c, i) => {
+            const role = `complement${i + 1}`;
+            const op = i === 0 ? '' : `<span class="legend-op">${c.operator === 'OR' ? 'OU' : 'ET'}</span>`;
+            html += `<div class="legend-row">${op}<span class="role-dot" style="background:${ROLE_COLORS[role]}"></span>${escapeHtml(getRoleLabel(role))} ≤ ${c.distance} m</div>`;
+        });
+        if (lastSearch.complements.length > 0) {
+            html += `<label class="legend-toggle"><input type="checkbox" checked> Rayons de distance</label>`;
+        }
+        div.innerHTML = html;
+
+        const toggle = div.querySelector('.legend-toggle input');
+        if (toggle) {
+            toggle.addEventListener('change', () => {
+                if (toggle.checked) map.addLayer(circlesLayer);
+                else map.removeLayer(circlesLayer);
+            });
+        }
+        L.DomEvent.disableClickPropagation(div);
+        return div;
+    };
+    legendControl.addTo(map);
+
+    // Rayons visibles par défaut à chaque nouvelle recherche
+    if (!map.hasLayer(circlesLayer)) map.addLayer(circlesLayer);
+}
+
+// Obtenir le libellé du rôle d'un élément
 function getElementTypeLabel(elementType) {
-    switch (elementType) {
-        case 'main':
-            return '🎯 Résultat principal';
-        case 'complement1':
-            return '🟢 Complément 1';
-        case 'complement2':
-            return '🟠 Complément 2';
-        case 'complement3':
-            return '🔴 Complément 3';
-        case 'complement4':
-            return '🟣 Complément 4';
-        case 'complement5':
-            return '🟡 Complément 5';
-        default:
-            return '📍 Élément';
-    }
+    if (elementType === 'main') return `Résultat : ${getRoleLabel('main')}`;
+    const n = parseInt(String(elementType).replace('complement', ''), 10);
+    return `Complément ${n} : ${getRoleLabel(elementType)}`;
 }
 
-// Obtenir la répartition des résultats par type
+// Obtenir la répartition des résultats par rôle
 function getResultsBreakdown(elements) {
     const breakdown = {};
-    
     elements.forEach(element => {
         const type = element.elementType || 'main';
         breakdown[type] = (breakdown[type] || 0) + 1;
     });
-    
-    const parts = [];
-    if (breakdown.main) {
-        parts.push(`🎯 ${breakdown.main} principal(aux)`);
-    }
-    
-    for (let i = 1; i <= 5; i++) {
-        const key = `complement${i}`;
-        if (breakdown[key]) {
-            const colors = ['🟢', '🟠', '🔴', '🟣', '🟡'];
-            parts.push(`${colors[i-1]} ${breakdown[key]} complément ${i}`);
-        }
-    }
-    
-    return parts.join(' • ');
+
+    return Object.keys(breakdown)
+        .sort((a, b) => (a === 'main' ? -1 : b === 'main' ? 1 : a.localeCompare(b)))
+        .map(role => `<span class="role-dot" style="background:${ROLE_COLORS[role]}"></span>${breakdown[role]} ${escapeHtml(getRoleLabel(role))}`)
+        .join(' &nbsp;•&nbsp; ');
 }
 
+// Obtenir le libellé du type d'élément
+// Obtenir la répartition des résultats par type
 // Peupler la liste des résultats avec séparation
 function populateResultsList(elements) {
     const resultsListContainer = document.getElementById('resultsListContainer');
@@ -1118,69 +923,67 @@ function populateResultsList(elements) {
     window.currentValidElements = elements;
 }
 
-// Créer une ligne de résultat
+// Créer une ligne de résultat (texte OSM échappé)
 function createResultRow(element, index, isComplement) {
     const tags = element.tags || {};
-    const name = tags.name || 'Sans nom';
+    const name = escapeHtml(tags.name || 'Sans nom');
     const category = Object.keys(tags).find(key => config.categories[key]) || 'Inconnu';
     const type = tags[category] || 'Non spécifié';
-    const categoryLabel = config.categories[category]?.label || category;
-    const typeLabel = config.categories[category]?.types[type] || type;
-    
+    const typeLabel = escapeHtml(config.categories[category]?.types[type] || type);
+    const dot = `<span class="role-dot" style="background:${ROLE_COLORS[element.elementType] || ROLE_COLORS.main}"></span>`;
+
     const lat = element.calculatedLat;
     const lon = element.calculatedLon;
-    
+
     const row = document.createElement('tr');
     row.dataset.elementId = element.id;
     row.dataset.resultIndex = index;
-    
-    // Contenu de base pour toutes les lignes
+
     let rowContent = '';
-    
-    // Ajouter la colonne "Rôle" pour les compléments
+
+    // Colonne "Rôle" pour les compléments
     if (isComplement) {
-        const elementTypeLabel = getElementTypeLabel(element.elementType);
         rowContent += `
             <td>
-                <div class="result-role">${elementTypeLabel}</div>
+                <div class="result-role">${dot}${escapeHtml(getRoleLabel(element.elementType))}</div>
             </td>
         `;
     }
-    
-    // Colonnes communes
+
     rowContent += `
         <td>
-            <div class="result-name" title="${name}"><span class="role-dot" style="background:${ROLE_COLORS[element.elementType] || ROLE_COLORS.main}"></span>${name}</div>
+            <div class="result-name" title="${name}">${isComplement ? '' : dot}${name}</div>
         </td>
         <td>
             <div class="result-type">${typeLabel}</div>
         </td>
         <td>
-            <div class="result-category">${category}=${type}</div>
+            <div class="result-category">${escapeHtml(category)}=${escapeHtml(type)}</div>
         </td>
         <td>
             <div class="result-coords">${lat.toFixed(6)}, ${lon.toFixed(6)}</div>
         </td>
         <td>
             <div class="result-actions">
-                <button class="zoom-btn" onclick="zoomToResult(${index})" title="Zoomer sur la carte">
+                <button class="zoom-btn" title="Zoomer sur la carte">
                     <i class="fas fa-search-plus"></i>
                 </button>
-                <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=18" target="_blank" class="external-link" title="Voir sur OSM">
+                <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=18" target="_blank" rel="noopener" class="external-link" title="Voir sur OSM">
                     <i class="fas fa-external-link-alt"></i>
                 </a>
             </div>
         </td>
     `;
-    
+
     row.innerHTML = rowContent;
-    
-    // Ajouter l'événement de clic sur la ligne
-    row.addEventListener('click', function() {
+
+    // Clic sur la ligne (ou sur la loupe) : zoomer
+    row.addEventListener('click', function(event) {
+        if (event.target.closest('.external-link')) return;
         selectResultRow(this);
         zoomToResult(index);
     });
-    
+
     return row;
 }
 
@@ -1250,107 +1053,117 @@ function hideResultsList() {
     window.currentValidElements = null;
 }
 
-// Préparer les exports
-function prepareExports(data) {
+// Préparer les exports (à partir des résultats nettoyés et classés par rôle)
+function prepareExports() {
     const downloadReportBtn = document.getElementById('downloadReport');
     const downloadCSVBtn = document.getElementById('downloadCSV');
-    
+
     // Supprimer les anciens événements
     downloadReportBtn.replaceWith(downloadReportBtn.cloneNode(true));
     downloadCSVBtn.replaceWith(downloadCSVBtn.cloneNode(true));
-    
-    // Récupérer les nouveaux éléments
+
     const newDownloadReportBtn = document.getElementById('downloadReport');
     const newDownloadCSVBtn = document.getElementById('downloadCSV');
-    
-    // Ajouter les événements de clic
-    newDownloadReportBtn.addEventListener('click', () => exportJSON(data));
-    newDownloadCSVBtn.addEventListener('click', () => exportCSV(data));
-    
-    // Afficher les boutons
-    newDownloadReportBtn.style.display = 'inline-flex';
-    newDownloadCSVBtn.style.display = 'inline-flex';
+
+    const elements = currentResults.slice();
+    newDownloadReportBtn.addEventListener('click', () => exportJSON(elements));
+    newDownloadCSVBtn.addEventListener('click', () => exportCSV(elements));
+
+    const visible = elements.length > 0 ? 'inline-flex' : 'none';
+    newDownloadReportBtn.style.display = visible;
+    newDownloadCSVBtn.style.display = visible;
 }
 
-// Exporter en JSON
-function exportJSON(data) {
-    const jsonReport = {
-        timestamp: new Date().toISOString(),
-        query: document.getElementById('queryDisplay').textContent,
-        resultsCount: data.elements.length,
-        boundingBox: boundingBox,
-        elements: data.elements
-    };
-    
-    const jsonContent = JSON.stringify(jsonReport, null, 2);
-    const blob = new Blob([jsonContent], { type: 'application/json' });
+// Texte des distances les plus proches d'un résultat principal
+function formatNearest(element) {
+    if (!element.nearest) return '';
+    return element.nearest
+        .map(n => `${n.label} : ${n.distance === null ? 'aucun' : Math.round(n.distance) + ' m'}`)
+        .join(' ; ');
+}
+
+// Télécharger un contenu sous forme de fichier
+function downloadFile(content, mimeType, fileName) {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
-    
     const link = document.createElement('a');
     link.href = url;
-    link.download = `osint-report-${new Date().toISOString().split('T')[0]}.json`;
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    
+}
+
+// Exporter en JSON
+function exportJSON(elements) {
+    const jsonReport = {
+        application: `OSINTMap v${APP_VERSION}`,
+        timestamp: new Date().toISOString(),
+        query: document.getElementById('queryDisplay').textContent,
+        criteria: lastSearch,
+        resultsCount: elements.length,
+        boundingBox: boundingBox,
+        elements: elements.map(el => ({
+            role: el.elementType,
+            roleLabel: getRoleLabel(el.elementType),
+            osmType: el.type,
+            id: el.id,
+            lat: el.calculatedLat,
+            lon: el.calculatedLon,
+            nearest: el.nearest ? el.nearest.map(n => ({
+                role: n.role,
+                label: n.label,
+                distanceMeters: n.distance === null ? null : Math.round(n.distance),
+                name: n.name
+            })) : undefined,
+            tags: el.tags || {}
+        }))
+    };
+
+    const date = new Date().toISOString().split('T')[0];
+    downloadFile(JSON.stringify(jsonReport, null, 2), 'application/json', `osint-report-${date}.json`);
     showSuccess('Rapport JSON téléchargé avec succès');
 }
 
 // Exporter en CSV
-function exportCSV(data) {
-    const csvContent = generateCSV(data.elements);
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `osint-results-${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    
+function exportCSV(elements) {
+    const date = new Date().toISOString().split('T')[0];
+    // BOM UTF-8 : accents corrects à l'ouverture dans Excel
+    downloadFile('﻿' + generateCSV(elements), 'text/csv;charset=utf-8;', `osint-results-${date}.csv`);
     showSuccess('Fichier CSV téléchargé avec succès');
+}
+
+// Mettre une valeur au format cellule CSV
+function csvCell(value) {
+    const text = String(value ?? '');
+    return /[",\n\r;]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 // Générer le contenu CSV
 function generateCSV(elements) {
-    const headers = ['ID', 'Type', 'Nom', 'Catégorie', 'Sous-type', 'Latitude', 'Longitude', 'Tags'];
-    let csv = headers.join(',') + '\n';
-    
+    const headers = ['Rôle', 'Libellé du rôle', 'ID', 'Type OSM', 'Nom', 'Catégorie', 'Sous-type', 'Latitude', 'Longitude', 'Plus proches (entre centres)', 'Tags'];
+    const lines = [headers.map(csvCell).join(',')];
+
     elements.forEach(element => {
         const tags = element.tags || {};
-        const name = (tags.name || '').replace(/"/g, '""');
         const category = Object.keys(tags).find(key => config.categories[key]) || '';
-        const subtype = tags[category] || '';
-        
-        let lat = '', lon = '';
-        if (element.type === 'node') {
-            lat = element.lat;
-            lon = element.lon;
-        } else if (element.center) { // Pour les ways et relations
-            lat = element.center.lat;
-            lon = element.center.lon;
-        }
-        
-        const tagsStr = JSON.stringify(tags).replace(/"/g, '""');
-        
-        const row = [
+        lines.push([
+            element.elementType,
+            getRoleLabel(element.elementType),
             element.id,
             element.type,
-            `"${name}"`,
+            tags.name || '',
             category,
-            subtype,
-            lat,
-            lon,
-            `"${tagsStr}"`
-        ];
-        
-        csv += row.join(',') + '\n';
+            tags[category] || '',
+            element.calculatedLat,
+            element.calculatedLon,
+            formatNearest(element),
+            JSON.stringify(tags)
+        ].map(csvCell).join(','));
     });
-    
-    return csv;
+
+    return lines.join('\n') + '\n';
 }
 
 // Copier la requête dans le presse-papiers
@@ -1373,9 +1186,7 @@ async function copyQueryToClipboard() {
 
 // Effacer les résultats
 function clearResults() {
-    if (markersLayer) {
-        markersLayer.clearLayers();
-    }
+    clearMapLayers();
     
     document.getElementById('resultsCount').style.display = 'none';
     document.getElementById('downloadReport').style.display = 'none';
@@ -1399,7 +1210,8 @@ function showError(message) {
     
     const errorDiv = document.createElement('div');
     errorDiv.className = 'error-message';
-    errorDiv.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${message}`;
+    errorDiv.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ';
+    errorDiv.appendChild(document.createTextNode(message));
     
     const container = document.querySelector('.search-panel');
     container.insertBefore(errorDiv, container.firstChild);
@@ -1418,7 +1230,8 @@ function showSuccess(message) {
     
     const successDiv = document.createElement('div');
     successDiv.className = 'success-message';
-    successDiv.innerHTML = `<i class="fas fa-check-circle"></i> ${message}`;
+    successDiv.innerHTML = '<i class="fas fa-check-circle"></i> ';
+    successDiv.appendChild(document.createTextNode(message));
     
     const container = document.querySelector('.search-panel');
     container.insertBefore(successDiv, container.firstChild);
@@ -1426,266 +1239,6 @@ function showSuccess(message) {
     setTimeout(() => {
         successDiv.remove();
     }, 3000);
-}
-
-// Gérer le changement de mode de recherche
-function handleSearchModeChange(event) {
-    const searchMode = event.target.value;
-    const conditionsContainer = document.getElementById('conditionsContainer');
-    const operatorsDiv = document.querySelector('.operators');
-    
-    if (searchMode === 'proximity') {
-        // Mode proximité croisée : adapter l'interface
-        updateInterfaceForProximityMode();
-        operatorsDiv.style.display = 'none'; // Masquer les opérateurs logiques
-    } else {
-        // Mode standard : interface normale
-        updateInterfaceForStandardMode();
-        operatorsDiv.style.display = 'flex'; // Afficher les opérateurs logiques
-    }
-    
-    // Effacer les conditions existantes et recommencer
-    clearAllConditions();
-}
-
-// Adapter l'interface pour le mode proximité croisée
-function updateInterfaceForProximityMode() {
-    const conditionGroups = document.querySelectorAll('.condition-group');
-    conditionGroups.forEach((group, index) => {
-        const conditionHeader = group.querySelector('.condition-number');
-        if (index === 0) {
-            conditionHeader.textContent = 'Éléments à rechercher';
-        } else {
-            conditionHeader.textContent = `Critère de proximité ${index}`;
-        }
-        
-        // Ajouter des champs spécifiques au mode proximité
-        addProximityFields(group, index);
-    });
-    
-    // Mettre à jour le texte du bouton d'ajout
-    const addConditionBtn = document.getElementById('addCondition');
-    if (addConditionBtn) {
-        addConditionBtn.innerHTML = '<i class="fas fa-plus"></i> Ajouter un critère de proximité';
-    }
-}
-
-// Adapter l'interface pour le mode standard
-function updateInterfaceForStandardMode() {
-    const conditionGroups = document.querySelectorAll('.condition-group');
-    conditionGroups.forEach((group, index) => {
-        const conditionHeader = group.querySelector('.condition-number');
-        conditionHeader.textContent = `Condition ${index + 1}`;
-        
-        // Supprimer les champs spécifiques au mode proximité
-        removeProximityFields(group);
-    });
-}
-
-// Ajouter des champs spécifiques au mode proximité
-function addProximityFields(conditionGroup, index) {
-    const conditionFields = conditionGroup.querySelector('.condition-fields');
-    const distanceGroup = conditionFields.querySelector('.field-group:last-child');
-    
-    if (index > 0) {
-        // Pour les critères de proximité, ajouter distance min/max
-        const existingProximityFields = conditionFields.querySelector('.proximity-fields');
-        if (!existingProximityFields) {
-            const proximityFieldsDiv = document.createElement('div');
-            proximityFieldsDiv.className = 'proximity-fields';
-            proximityFieldsDiv.innerHTML = `
-                <div class="field-group">
-                    <label>Distance minimale :</label>
-                    <div class="distance-input">
-                        <input type="number" class="min-distance" min="0" max="50000" value="0">
-                        <span class="unit">mètres</span>
-                    </div>
-                </div>
-                <div class="field-group">
-                    <label>Distance maximale :</label>
-                    <div class="distance-input">
-                        <input type="number" class="max-distance" min="100" max="50000" value="1000">
-                        <span class="unit">mètres</span>
-                    </div>
-                </div>
-            `;
-            
-            // Insérer avant le champ distance existant
-            conditionFields.insertBefore(proximityFieldsDiv, distanceGroup);
-            
-            // Masquer le champ distance standard
-            distanceGroup.style.display = 'none';
-        }
-    }
-}
-
-// Supprimer les champs spécifiques au mode proximité
-function removeProximityFields(conditionGroup) {
-    const proximityFields = conditionGroup.querySelector('.proximity-fields');
-    if (proximityFields) {
-        proximityFields.remove();
-    }
-    
-    // Réafficher le champ distance standard
-    const distanceGroup = conditionGroup.querySelector('.field-group:last-child');
-    if (distanceGroup) {
-        distanceGroup.style.display = 'block';
-    }
-}
-
-// Construire la requête Overpass pour le mode proximité croisée
-function buildProximityQuery(conditions) {
-    if (conditions.length === 0) return '';
-    
-    // Obtenir la zone géographique sélectionnée
-    const geoArea = getSelectedGeographicArea();
-    
-    // Définir la zone de recherche
-    let query = '[out:json][timeout:25];\n';
-    query += `// Définir la zone de recherche : ${geoArea.name}\n`;
-    
-    // Si c'est une bounding box, pas besoin de définir une zone nommée
-    if (boundingBox) {
-        query += '\n';
-    } else {
-        query += '(\n';
-        query += `  ${geoArea.query}\n`;
-        query += ')->.searchArea;\n\n';
-    }
-    
-    // Première condition = éléments à rechercher
-    const targetCondition = conditions[0];
-    const proximityConditions = conditions.slice(1);
-    
-    if (proximityConditions.length === 0) {
-        // Si pas de critères de proximité, recherche standard dans la zone
-        return buildStandardQueryInArea(targetCondition);
-    }
-    
-    // Construire les ensembles de référence pour chaque critère de proximité
-    proximityConditions.forEach((condition, index) => {
-        query += `// Critère de proximité ${index + 1}: ${getConditionDescription(condition)}\n`;
-        query += '(\n';
-        query += buildConditionQuery(condition, 'searchArea');
-        query += `)->.proximity${index + 1};\n\n`;
-    });
-    
-    // Construire la requête principale avec intersections de proximité
-    query += '// Recherche des éléments cibles avec critères de proximité\n';
-    query += '(\n';
-    
-    // Construire la requête pour les éléments cibles
-    const targetQuery = buildConditionQuery(targetCondition, 'searchArea');
-    
-    // Appliquer les filtres de proximité
-    let proximityFilters = '';
-    proximityConditions.forEach((condition, index) => {
-        const minDist = condition.minDistance || 0;
-        const maxDist = condition.maxDistance || condition.distance || 1000;
-        
-        if (minDist > 0) {
-            // Approche avec distance min/max (plus complexe)
-            proximityFilters += `(around.proximity${index + 1}:${maxDist})`;
-        } else {
-            // Distance maximale seulement
-            proximityFilters += `(around.proximity${index + 1}:${maxDist})`;
-        }
-    });
-    
-    // Appliquer les filtres à chaque type d'élément
-    const lines = targetQuery.split('\n').filter(line => line.trim());
-    lines.forEach(line => {
-        if (line.includes('node[') || line.includes('way[') || line.includes('relation[')) {
-            const modifiedLine = line.replace('(area.searchArea);', `${proximityFilters}(area.searchArea);`);
-            query += `  ${modifiedLine}\n`;
-        }
-    });
-    
-    // Gestion des distances minimales si spécifiées
-    const hasMinDistances = proximityConditions.some(c => c.minDistance > 0);
-    if (hasMinDistances) {
-        query += ');\n\n';
-        query += '// Exclure les éléments trop proches (distances minimales)\n';
-        query += '(\n';
-        query += '  ._;\n';
-        
-        proximityConditions.forEach((condition, index) => {
-            const minDist = condition.minDistance;
-            if (minDist > 0) {
-                query += `  - node(around.proximity${index + 1}:${minDist});\n`;
-                query += `  - way(around.proximity${index + 1}:${minDist});\n`;
-            }
-        });
-        
-        query += ');\n';
-    } else {
-        query += ');\n';
-    }
-    
-    query += '\n// Sortir les résultats\nout geom;';
-    
-    return query;
-}
-
-// Construire une requête standard dans une zone
-function buildStandardQueryInArea(condition) {
-    let query = '[out:json][timeout:25];\n';
-    query += '// Définir la zone de recherche : France\n';
-    query += '(\n';
-    query += '  area["ISO3166-1"="FR"][admin_level=2];\n';
-    query += ')->.searchArea;\n\n';
-    query += '(\n';
-    query += buildConditionQuery(condition, 'searchArea');
-    query += ');\nout geom;';
-    
-    return query;
-}
-
-// Construire la requête pour une condition spécifique
-function buildConditionQuery(condition, areaVar) {
-    const { category, types, nameMode, nameValue } = condition;
-    let conditionQuery = '';
-    
-    // Construire le filtre par nom si spécifié
-    let nameFilter = '';
-    if (nameMode && nameValue && nameValue.trim()) {
-        switch (nameMode) {
-            case 'exact':
-                nameFilter = `["name"="${nameValue}"]`;
-                break;
-            case 'contains':
-                nameFilter = `["name"~".*${nameValue}.*",i]`;
-                break;
-            case 'starts':
-                nameFilter = `["name"~"^${nameValue}",i]`;
-                break;
-        }
-    }
-    
-    // Déterminer le filtre de zone
-    let areaFilter = '';
-    if (boundingBox) {
-        const { south, west, north, east } = boundingBox;
-        areaFilter = `(bbox:${south},${west},${north},${east})`;
-    } else {
-        areaFilter = `(area.${areaVar})`;
-    }
-    
-    if (types && types.length > 0) {
-        // Recherche avec types spécifiques sélectionnés
-        types.forEach(type => {
-            conditionQuery += `  node["${category}"="${type}"]${nameFilter}${areaFilter};\n`;
-            conditionQuery += `  way["${category}"="${type}"]${nameFilter}${areaFilter};\n`;
-            conditionQuery += `  relation["${category}"="${type}"]${nameFilter}${areaFilter};\n`;
-        });
-    } else {
-        // Recherche par catégorie seulement
-        conditionQuery += `  node["${category}"]${nameFilter}${areaFilter};\n`;
-        conditionQuery += `  way["${category}"]${nameFilter}${areaFilter};\n`;
-        conditionQuery += `  relation["${category}"]${nameFilter}${areaFilter};\n`;
-    }
-    
-    return conditionQuery;
 }
 
 // Obtenir une description lisible d'une condition
@@ -1713,164 +1266,6 @@ function getConditionDescription(condition) {
     }
     
     return description;
-}
-
-// Collecter les conditions avec support du mode proximité
-function collectConditionsWithProximity() {
-    const conditions = [];
-    const conditionGroups = document.querySelectorAll('.condition-group');
-    const searchMode = 'proximity'; // Mode fixé à proximité
-    
-    conditionGroups.forEach((group, index) => {
-        const condition = group.querySelector('.condition');
-        const conditionId = condition.id.replace('condition', '');
-        
-        const category = condition.querySelector('.category').value;
-        
-        // Collecter les types sélectionnés
-        const selectedTypes = [];
-        const typeCheckboxes = condition.querySelectorAll('.types-container input[type="checkbox"]:checked');
-        typeCheckboxes.forEach(checkbox => {
-            selectedTypes.push(checkbox.value);
-        });
-        
-        // Collecter les informations de recherche par nom
-        const nameMode = condition.querySelector('.name-mode').value;
-        const nameValue = condition.querySelector('.name').value;
-        
-        // Collecter les distances selon le mode
-        let distance, minDistance, maxDistance;
-        
-        if (searchMode === 'proximity' && index > 0) {
-            // Mode proximité : utiliser min/max
-            const minDistInput = condition.querySelector('.min-distance');
-            const maxDistInput = condition.querySelector('.max-distance');
-            minDistance = minDistInput ? parseInt(minDistInput.value) || 0 : 0;
-            maxDistance = maxDistInput ? parseInt(maxDistInput.value) || 1000 : 1000;
-        } else {
-            // Mode standard : utiliser distance simple
-            const distanceInput = condition.querySelector('.distance');
-            distance = distanceInput ? parseInt(distanceInput.value) || 1000 : 1000;
-        }
-        
-        if (category) {
-            conditions.push({
-                id: conditionId,
-                category,
-                types: selectedTypes,
-                nameMode,
-                nameValue,
-                distance,
-                minDistance,
-                maxDistance
-            });
-        }
-    });
-    
-    return conditions;
-}
-
-// Peupler les zones géographiques
-function populateGeographicZones() {
-    const geoLevelSelect = document.getElementById('geoLevel');
-    const geoZoneSelect = document.getElementById('geoZone');
-    
-    if (!geoLevelSelect || !geoZoneSelect) return;
-    
-    // Événement pour le changement de niveau géographique
-    geoLevelSelect.addEventListener('change', function() {
-        updateGeographicZones(this.value);
-    });
-    
-    // Initialiser avec le pays (France) par défaut
-    updateGeographicZones('country');
-}
-
-// Mettre à jour les zones géographiques selon le niveau sélectionné
-function updateGeographicZones(level) {
-    const geoZoneSelect = document.getElementById('geoZone');
-    if (!geoZoneSelect) return;
-    
-    // Vider les options existantes
-    geoZoneSelect.innerHTML = '<option value="">Sélectionner une zone</option>';
-    
-    if (!level || !config.geographicZones[level]) return;
-    
-    // Ajouter les zones du niveau sélectionné
-    Object.keys(config.geographicZones[level]).forEach(zoneName => {
-        const option = document.createElement('option');
-        option.value = zoneName;
-        option.textContent = zoneName;
-        if (zoneName === 'France' && level === 'country') {
-            option.selected = true; // Sélectionner France par défaut
-        }
-        geoZoneSelect.appendChild(option);
-    });
-    
-    // Mettre à jour la carte si une zone est sélectionnée
-    if (level === 'country' && geoZoneSelect.value === 'France') {
-        updateMapView('France', level);
-    }
-}
-
-// Mettre à jour la vue de la carte selon la zone sélectionnée
-function updateMapView(zoneName, level) {
-    if (!map || !config.geographicZones[level] || !config.geographicZones[level][zoneName]) return;
-    
-    const zoneData = config.geographicZones[level][zoneName];
-    const lat = zoneData.lat;
-    const lon = zoneData.lon;
-    
-    // Déterminer le niveau de zoom selon le type de zone
-    let zoom;
-    switch (level) {
-        case 'continent':
-            zoom = 3;
-            break;
-        case 'country':
-            zoom = 6;
-            break;
-        case 'region':
-            zoom = 8;
-            break;
-        case 'city':
-            zoom = 12;
-            break;
-        default:
-            zoom = 6;
-    }
-    
-    map.setView([lat, lon], zoom);
-}
-
-// Obtenir la requête de zone géographique sélectionnée
-function getSelectedGeographicArea() {
-    const geoLevelSelect = document.getElementById('geoLevel');
-    const geoZoneSelect = document.getElementById('geoZone');
-    
-    if (!geoLevelSelect || !geoZoneSelect) {
-        // Valeur par défaut si les éléments n'existent pas
-        return {
-            query: 'area["ISO3166-1"="FR"][admin_level=2];',
-            name: 'France'
-        };
-    }
-    
-    const level = geoLevelSelect.value;
-    const zoneName = geoZoneSelect.value;
-    
-    if (!level || !zoneName || !config.geographicZones[level] || !config.geographicZones[level][zoneName]) {
-        // Valeur par défaut
-        return {
-            query: 'area["ISO3166-1"="FR"][admin_level=2];',
-            name: 'France'
-        };
-    }
-    
-    return {
-        query: config.geographicZones[level][zoneName].query,
-        name: zoneName
-    };
 }
 
 // Initialiser les contrôles de bounding box
@@ -2113,65 +1508,33 @@ function clearBoundingBox() {
     map.keyboard.enable();
 }
 
-// Obtenir la requête de zone géographique sélectionnée (modifiée pour bounding box)
-function getSelectedGeographicArea() {
-    // Si une bounding box est définie, l'utiliser
-    if (boundingBox) {
-        const { south, west, north, east } = boundingBox;
-        return {
-            query: `(bbox:${south},${west},${north},${east});`,
-            name: `Zone personnalisée (${south.toFixed(3)}, ${west.toFixed(3)}, ${north.toFixed(3)}, ${east.toFixed(3)})`
-        };
-    }
-    
-    // Sinon, utiliser la France par défaut
-    return {
-        query: 'area["ISO3166-1"="FR"][admin_level=2];',
-        name: 'France'
-    };
-}
-
-// Peupler les catégories principales
-function populateMainCategories() {
-    const categorySelect = document.querySelector('.main-search .category');
-    if (!categorySelect) return;
-    
-    // Vider les options existantes sauf la première
-    categorySelect.innerHTML = '<option value="">Sélectionner une catégorie</option>';
-    
-    // Ajouter les catégories depuis la configuration
-    Object.keys(config.categories).forEach(categoryKey => {
-        const category = config.categories[categoryKey];
-        const option = document.createElement('option');
-        option.value = categoryKey;
-        option.textContent = category.label;
-        categorySelect.appendChild(option);
-    });
-}
-
 // Ajouter un complément de recherche
 function addComplement() {
+    if (document.querySelectorAll('.complement-item').length >= MAX_COMPLEMENTS) {
+        showError(`${MAX_COMPLEMENTS} compléments au maximum`);
+        return;
+    }
     complementCount++;
-    
+
     const complementsContainer = document.getElementById('complementsContainer');
     const newComplement = document.createElement('div');
     newComplement.className = 'complement-item';
     newComplement.id = `complement${complementCount}`;
-    
+
     newComplement.innerHTML = `
         <div class="complement-header">
-            <span class="complement-title">Complément ${complementCount}</span>
+            <span class="complement-title"><span class="role-dot"></span><span class="complement-title-text">Complément</span></span>
             <div class="complement-operator">
-                <select class="operator" name="operator${complementCount}">
+                <select class="operator" name="operator${complementCount}" title="Combinaison avec le complément précédent">
                     <option value="AND">ET</option>
                     <option value="OR">OU</option>
                 </select>
             </div>
-            <button type="button" class="remove-complement" onclick="removeComplement(${complementCount})">
+            <button type="button" class="remove-complement" onclick="removeComplement(${complementCount})" title="Supprimer ce complément">
                 <i class="fas fa-times"></i>
             </button>
         </div>
-        
+
         <div class="condition-fields">
             <div class="field-group">
                 <label>Catégorie :</label>
@@ -2179,14 +1542,14 @@ function addComplement() {
                     <option value="">Sélectionner une catégorie</option>
                 </select>
             </div>
-            
+
             <div class="field-group">
                 <label>Types (sélection multiple) :</label>
                 <div class="types-container" name="complementTypes${complementCount}">
                     <p class="no-types">Sélectionnez d'abord une catégorie</p>
                 </div>
             </div>
-            
+
             <div class="field-group">
                 <label>Recherche par nom (optionnel) :</label>
                 <div class="name-search">
@@ -2199,25 +1562,20 @@ function addComplement() {
                     <input type="text" class="name" name="complementName${complementCount}" placeholder="Texte à rechercher" disabled>
                 </div>
             </div>
-            
+
             <div class="field-group">
                 <label>Distance :</label>
                 <div class="distance-input">
-                    <input type="number" class="distance" name="complementDistance${complementCount}" min="1" max="50000" value="100">
+                    <input type="number" class="distance" name="complementDistance${complementCount}" min="1" max="50000" value="100" required>
                     <span class="unit">mètres</span>
                 </div>
             </div>
         </div>
     `;
-    
+
     complementsContainer.appendChild(newComplement);
-    
-    // Peupler les catégories pour le nouveau complément
-    const newCategorySelect = newComplement.querySelector('.category');
-    populateCategorySelect(newCategorySelect);
-    
-    // Mettre à jour la visibilité des boutons de suppression
-    updateComplementRemoveButtons();
+    populateCategorySelect(newComplement.querySelector('.category'));
+    updateComplementHeaders();
 }
 
 // Supprimer un complément
@@ -2225,19 +1583,21 @@ function removeComplement(complementNumber) {
     const complement = document.getElementById(`complement${complementNumber}`);
     if (complement) {
         complement.remove();
-        updateComplementRemoveButtons();
+        updateComplementHeaders();
     }
 }
 
-// Mettre à jour la visibilité des boutons de suppression des compléments
-function updateComplementRemoveButtons() {
+// Numéroter les compléments dans l'ordre, colorer leur pastille,
+// masquer l'opérateur du premier et limiter le nombre de compléments
+function updateComplementHeaders() {
     const complements = document.querySelectorAll('.complement-item');
     complements.forEach((complement, index) => {
-        const removeBtn = complement.querySelector('.remove-complement');
-        if (removeBtn) {
-            removeBtn.style.display = complements.length > 1 ? 'flex' : 'none';
-        }
+        complement.querySelector('.complement-title-text').textContent = `Complément ${index + 1}`;
+        complement.querySelector('.complement-title .role-dot').style.background = ROLE_COLORS[`complement${index + 1}`];
+        complement.querySelector('.complement-operator').style.visibility = index === 0 ? 'hidden' : 'visible';
     });
+    const addBtn = document.getElementById('addComplement');
+    if (addBtn) addBtn.disabled = complements.length >= MAX_COMPLEMENTS;
 }
 
 // Collecter la recherche principale et les compléments
@@ -2306,249 +1666,117 @@ function collectMainSearchAndComplements() {
     return result;
 }
 
-// Construire la requête selon votre exemple
-function buildNewStyleQuery() {
-    const searchData = collectMainSearchAndComplements();
-    
+// Construire la requête Overpass à partir des critères du formulaire
+// Les compléments sont combinés de gauche à droite : ET est prioritaire sur OU
+// (A ET B OU C  =  (A ET B) OU C).
+function buildNewStyleQuery(searchData) {
     if (!searchData.mainSearch) {
         throw new Error('Veuillez définir la recherche principale');
     }
-    
-    // Obtenir la bounding box
     if (!boundingBox) {
         throw new Error('Veuillez dessiner une zone de recherche sur la carte');
     }
-    
+
     const { south, west, north, east } = boundingBox;
-    
-    // Construire la requête selon votre exemple
     let query = `[out:json][timeout:25][bbox:${south},${west},${north},${east}];\n`;
-    
-    if (searchData.complements.length > 0) {
-        // 1. D'abord trouver les compléments dans la zone (éléments de référence)
-        searchData.complements.forEach((complement, index) => {
-            const complementName = getComplementVariableName(complement, index);
-            query += `// ${index + 1}. Trouver les ${getConditionDescription(complement)} dans la zone\n`;
-            query += '(\n';
-            query += buildMainSearchQuery(complement);
-            query += `)->.${complementName};\n\n`;
-        });
-        
-        // 2. Chercher les éléments principaux dans la zone avec contraintes de proximité
-        query += `// ${searchData.complements.length + 1}. Trouver les ${getConditionDescription(searchData.mainSearch)} dans la zone`;
-        
-        // Ajouter les contraintes de proximité dans le titre
-        const proximityDescriptions = searchData.complements.map((comp, index) => 
-            `à ${comp.distance}m des ${getConditionDescription(comp)}`
-        );
-        query += ` ${proximityDescriptions.join(' et ')}\n`;
-        
-        query += '(\n';
-        
-        // Construire la requête pour les éléments principaux avec toutes les contraintes de proximité
-        const { category, types, nameMode, nameValue } = searchData.mainSearch;
-        
-        // Construire le filtre par nom si spécifié
-        let nameFilter = '';
-        if (nameMode && nameValue && nameValue.trim()) {
-            switch (nameMode) {
-                case 'exact':
-                    nameFilter = `[name="${nameValue}"]`;
-                    break;
-                case 'contains':
-                    nameFilter = `[name~"${nameValue}",i]`;
-                    break;
-                case 'starts':
-                    nameFilter = `[name~"^${nameValue}",i]`;
-                    break;
-            }
-        }
-        
-        // Construire les filtres de proximité pour tous les compléments
-        let proximityFilters = '';
-        searchData.complements.forEach((complement, index) => {
-            const complementName = getComplementVariableName(complement, index);
-            proximityFilters += `(around.${complementName}:${complement.distance})`;
-        });
-        
-        // Appliquer à tous les types d'éléments
-        if (types && types.length > 0) {
-            // Recherche avec types spécifiques sélectionnés
-            types.forEach(type => {
-                query += `  nwr[${category}=${type}]${nameFilter}${proximityFilters};\n`;
-            });
-        } else {
-            // Recherche par catégorie seulement
-            query += `  nwr[${category}]${nameFilter}${proximityFilters};\n`;
-        }
-        
-        query += `)->.main_results;\n\n`;
+    const complements = searchData.complements;
 
-        // 3. Sortir les résultats principaux, précédés d'un marqueur de rôle
-        query += '// Sortir les résultats principaux\n';
-        query += 'make role_marker role="main";\nout;\n';
-        query += '.main_results out center;\n\n';
-
-        // 4. Sortir uniquement les compléments proches d'au moins un résultat principal
-        searchData.complements.forEach((complement, index) => {
-            const complementName = getComplementVariableName(complement, index);
-            query += `// Sortir les ${getConditionDescription(complement)} proches des résultats principaux\n`;
-            query += `nwr.${complementName}(around.main_results:${complement.distance})->.${complementName}_near;\n`;
-            query += `make role_marker role="complement${index + 1}";\nout;\n`;
-            query += `.${complementName}_near out center;\n`;
-            if (index < searchData.complements.length - 1) query += '\n';
-        });
-    } else {
-        // Si pas de compléments, recherche simple des éléments principaux
+    if (complements.length === 0) {
         query += '// 1. Trouver les éléments principaux dans la zone\n';
         query += 'make role_marker role="main";\nout;\n';
         query += '(\n';
         query += buildMainSearchQuery(searchData.mainSearch);
         query += ');\nout center;';
+        return query;
     }
-    
+
+    // 1. Éléments de référence (compléments) dans la zone
+    complements.forEach((complement, index) => {
+        query += `// ${index + 1}. Trouver les ${getConditionDescription(complement)} dans la zone\n`;
+        query += '(\n';
+        query += buildMainSearchQuery(complement);
+        query += `)->.${getComplementVariableName(complement, index)};\n\n`;
+    });
+
+    // 2. Regrouper les compléments : un nouveau groupe commence à chaque OU
+    const groups = [];
+    complements.forEach((complement, index) => {
+        if (index === 0 || complement.operator === 'OR') groups.push([]);
+        groups[groups.length - 1].push(index);
+    });
+
+    // 3. Éléments principaux : une requête par groupe (ET dans le groupe), puis union (OU)
+    const mainDescription = getConditionDescription(searchData.mainSearch);
+    const selectors = buildSelectors(searchData.mainSearch);
+    groups.forEach((group, g) => {
+        const constraints = group.map(i => `à ${complements[i].distance}m des ${getConditionDescription(complements[i])}`);
+        query += `// ${complements.length + g + 1}. Trouver les ${mainDescription} ${constraints.join(' et ')}\n`;
+        const proximity = group.map(i => `(around.${getComplementVariableName(complements[i], i)}:${complements[i].distance})`).join('');
+        query += '(\n';
+        selectors.forEach(sel => { query += `  ${sel}${proximity};\n`; });
+        query += `)->.main_g${g + 1};\n\n`;
+    });
+
+    query += groups.length > 1 ? '// Réunir les groupes (OU)\n' : '';
+    query += `(${groups.map((_, g) => ` .main_g${g + 1};`).join('')} )->.main_results;\n\n`;
+
+    // 4. Sortir les résultats principaux, précédés d'un marqueur de rôle
+    query += '// Sortir les résultats principaux\n';
+    query += 'make role_marker role="main";\nout;\n';
+    query += '.main_results out center;\n\n';
+
+    // 5. Sortir les compléments qui justifient au moins un résultat de leur groupe
+    complements.forEach((complement, index) => {
+        const name = getComplementVariableName(complement, index);
+        const g = groups.findIndex(group => group.includes(index)) + 1;
+        query += `// Sortir les ${getConditionDescription(complement)} proches des résultats retenus\n`;
+        query += `nwr.${name}(around.main_g${g}:${complement.distance})->.${name}_near;\n`;
+        query += `make role_marker role="complement${index + 1}";\nout;\n`;
+        query += `.${name}_near out center;\n`;
+        if (index < complements.length - 1) query += '\n';
+    });
+
     return query;
 }
 
-// Construire la requête pour la recherche principale
-function buildMainSearchQuery(mainSearch) {
-    const { category, types, nameMode, nameValue } = mainSearch;
-    let query = '';
-    
-    // Construire le filtre par nom si spécifié
-    let nameFilter = '';
-    if (nameMode && nameValue && nameValue.trim()) {
-        switch (nameMode) {
-            case 'exact':
-                nameFilter = `[name="${nameValue}"]`;
-                break;
-            case 'contains':
-                nameFilter = `[name~"${nameValue}",i]`;
-                break;
-            case 'starts':
-                nameFilter = `[name~"^${nameValue}",i]`;
-                break;
-        }
+// Filtre Overpass sur le nom (texte échappé)
+function buildNameFilter(nameMode, nameValue) {
+    if (!nameMode || !nameValue || !nameValue.trim()) return '';
+    const value = nameValue.trim();
+    switch (nameMode) {
+        case 'exact':
+            return `["name"="${escapeOverpassString(value)}"]`;
+        case 'contains':
+            return `["name"~"${escapeOverpassString(escapeRegex(value))}",i]`;
+        case 'starts':
+            return `["name"~"^${escapeOverpassString(escapeRegex(value))}",i]`;
+        default:
+            return '';
     }
-    
-    if (types && types.length > 0) {
-        // Recherche avec types spécifiques sélectionnés en utilisant une regex
-        const typesRegex = types.join('|');
-        query += `  nwr["${category}"~"^(${typesRegex})$"]${nameFilter};\n`;
-    } else {
-        // Recherche par catégorie seulement
-        query += `  nwr[${category}]${nameFilter};\n`;
-    }
-    
-    return query;
 }
 
-// Construire la requête pour un complément
-function buildComplementQuery(complement) {
-    const { category, types, nameMode, nameValue, distance } = complement;
-    let query = '';
-    
-    // Construire le filtre par nom si spécifié
-    let nameFilter = '';
-    if (nameMode && nameValue && nameValue.trim()) {
-        switch (nameMode) {
-            case 'exact':
-                nameFilter = `[name="${nameValue}"]`;
-                break;
-            case 'contains':
-                nameFilter = `[name~"${nameValue}",i]`;
-                break;
-            case 'starts':
-                nameFilter = `[name~"^${nameValue}",i]`;
-                break;
-        }
+// Sélecteurs Overpass d'un critère (catégorie, types, nom)
+function buildSelectors(search) {
+    const { category, types, nameMode, nameValue } = search;
+    const nameFilter = buildNameFilter(nameMode, nameValue);
+    if (types && types.length === 1) {
+        return [`nwr["${category}"="${types[0]}"]${nameFilter}`];
     }
-    
-    if (types && types.length > 0) {
-        // Recherche avec types spécifiques sélectionnés
-        types.forEach(type => {
-            query += `  nwr[${category}=${type}]${nameFilter}(around.main_elements:${distance});\n`;
-        });
-    } else {
-        // Recherche par catégorie seulement
-        query += `  nwr[${category}]${nameFilter}(around.main_elements:${distance});\n`;
+    if (types && types.length > 1) {
+        return [`nwr["${category}"~"^(${types.join('|')})$"]${nameFilter}`];
     }
-    
-    return query;
+    return [`nwr["${category}"]${nameFilter}`];
+}
+
+// Construire la requête d'un critère sans contrainte de proximité
+function buildMainSearchQuery(search) {
+    return buildSelectors(search).map(sel => `  ${sel};\n`).join('');
 }
 
 // Obtenir le nom de variable pour un complément
 function getComplementVariableName(complement, index) {
     // Nom unique par position : évite que deux compléments de même type s'écrasent
     return `comp${index + 1}`;
-}
-
-// Construire la requête pour la recherche principale avec référence
-function buildMainSearchQueryWithReference(mainSearch, referenceName, distance) {
-    const { category, types, nameMode, nameValue } = mainSearch;
-    let query = '';
-    
-    // Construire le filtre par nom si spécifié
-    let nameFilter = '';
-    if (nameMode && nameValue && nameValue.trim()) {
-        switch (nameMode) {
-            case 'exact':
-                nameFilter = `[name="${nameValue}"]`;
-                break;
-            case 'contains':
-                nameFilter = `[name~"${nameValue}",i]`;
-                break;
-            case 'starts':
-                nameFilter = `[name~"^${nameValue}",i]`;
-                break;
-        }
-    }
-    
-    if (types && types.length > 0) {
-        // Recherche avec types spécifiques sélectionnés
-        types.forEach(type => {
-            query += `  nwr[${category}=${type}]${nameFilter}(around.${referenceName}:${distance});\n`;
-        });
-    } else {
-        // Recherche par catégorie seulement
-        query += `  nwr[${category}]${nameFilter}(around.${referenceName}:${distance});\n`;
-    }
-    
-    return query;
-}
-
-// Construire la requête pour un complément avec référence
-function buildComplementQueryWithReference(mainSearch, referenceName, distance) {
-    const { category, types, nameMode, nameValue } = mainSearch;
-    let query = '';
-    
-    // Construire le filtre par nom si spécifié
-    let nameFilter = '';
-    if (nameMode && nameValue && nameValue.trim()) {
-        switch (nameMode) {
-            case 'exact':
-                nameFilter = `[name="${nameValue}"]`;
-                break;
-            case 'contains':
-                nameFilter = `[name~"${nameValue}",i]`;
-                break;
-            case 'starts':
-                nameFilter = `[name~"^${nameValue}",i]`;
-                break;
-        }
-    }
-    
-    if (types && types.length > 0) {
-        // Recherche avec types spécifiques sélectionnés
-        types.forEach(type => {
-            query += `  nwr[${category}=${type}]${nameFilter}(around.${referenceName}:${distance});\n`;
-        });
-    } else {
-        // Recherche par catégorie seulement
-        query += `  nwr[${category}]${nameFilter}(around.${referenceName}:${distance});\n`;
-    }
-    
-    return query;
 }
 
 // Initialiser la recherche d'adresse
@@ -2675,9 +1903,9 @@ function displayAddressSuggestions(results) {
             .join(', ') || address.country || '';
         
         suggestionsHTML += `
-            <div class="address-suggestion" data-lat="${lat}" data-lon="${lon}" data-name="${displayName}">
-                <div class="suggestion-name">${name}</div>
-                <div class="suggestion-details">${location} • ${type}</div>
+            <div class="address-suggestion" data-lat="${lat}" data-lon="${lon}" data-name="${escapeHtml(displayName)}">
+                <div class="suggestion-name">${escapeHtml(name)}</div>
+                <div class="suggestion-details">${escapeHtml(location)} • ${escapeHtml(type)}</div>
             </div>
         `;
     });
@@ -2728,7 +1956,7 @@ function zoomToAddress(lat, lon, name) {
     const popupContent = `
         <div>
             <h4>📍 Adresse recherchée</h4>
-            <p><strong>${name}</strong></p>
+            <p><strong>${escapeHtml(name)}</strong></p>
             <p><strong>Coordonnées:</strong> ${lat.toFixed(6)}, ${lon.toFixed(6)}</p>
             <div style="margin-top: 10px;">
                 <button onclick="removeAddressMarker()" style="background: #dc3545; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">
@@ -2756,7 +1984,6 @@ function removeAddressMarker() {
 }
 
 // Fonctions utilitaires globales
-window.removeCondition = removeCondition;
 window.removeComplement = removeComplement;
 window.removeAddressMarker = removeAddressMarker;
 window.zoomToResult = zoomToResult;

@@ -1004,3 +1004,110 @@ input:focus {
     margin-right: 6px;
     vertical-align: middle;
 }
+
+/* En-tête des compléments : pastille de couleur du rôle */
+.complement-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.complement-title {
+    font-weight: 600;
+    flex: 1;
+    display: flex;
+    align-items: center;
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Légende de la carte */
+.map-legend {
+    background: rgba(255, 255, 255, 0.95);
+    padding: 8px 10px;
+    border-radius: 6px;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
+    font-size: 12px;
+    line-height: 1.6;
+    color: #333;
+    max-width: 240px;
+}
+
+.legend-row {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.legend-op {
+    font-size: 10px;
+    font-weight: 700;
+    color: #6c757d;
+    margin-right: 4px;
+}
+
+.legend-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid #e0e0e0;
+    cursor: pointer;
+}
+
+/* Popup : distances aux compléments les plus proches */
+.popup-distances {
+    list-style: none;
+    margin: 0 0 4px 0;
+    padding: 0;
+}
+
+.popup-distances li {
+    display: flex;
+    align-items: center;
+}
+
+.popup-note {
+    font-size: 11px;
+    color: #6c757d;
+    font-style: italic;
+}
+
+.result-role {
+    display: flex;
+    align-items: center;
+}
+
+/* Sélecteur ET / OU et bouton de suppression d'un complément */
+.complement-operator .operator {
+    padding: 4px 8px;
+    border: 2px solid #e1e5e9;
+    border-radius: 6px;
+    font-weight: 700;
+    background: white;
+}
+
+.remove-complement {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 50%;
+    background: #dc3545;
+    color: white;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+.remove-complement:hover {
+    background: #b02a37;
+}
