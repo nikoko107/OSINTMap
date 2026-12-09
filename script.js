@@ -824,6 +824,16 @@ async function executeOverpassQuery(query) {
     }
 }
 
+// Couleurs des pastilles par rôle
+const ROLE_COLORS = {
+    main: '#1e6fd9',        // Résultats principaux : bleu
+    complement1: '#2e9e44', // Complément 1 : vert
+    complement2: '#f08c00', // Complément 2 : orange
+    complement3: '#d6336c', // Complément 3 : rouge
+    complement4: '#7b4fd6', // Complément 4 : violet
+    complement5: '#e6b800'  // Complément 5 : jaune
+};
+
 // Afficher les résultats sur la carte
 function displayResults(data) {
     // Effacer les marqueurs existants
@@ -832,39 +842,38 @@ function displayResults(data) {
     const elements = data.elements || [];
     currentResults = elements;
     
-    // Obtenir les données de recherche pour identifier les types d'éléments
-    const searchData = collectMainSearchAndComplements();
-    
     // Créer les marqueurs et compter les éléments valides
     const bounds = [];
     let validElementsCount = 0;
     const validElements = [];
     
-    // Couleurs pour différencier les types d'éléments
-    const markerColors = {
-        main: 'blue',      // Éléments principaux en bleu
-        complement1: 'green',   // Premier complément en vert
-        complement2: 'orange',  // Deuxième complément en orange
-        complement3: 'red',     // Troisième complément en rouge
-        complement4: 'violet',  // Quatrième complément en violet
-        complement5: 'yellow'   // Cinquième complément en jaune
-    };
+    // Couleurs des pastilles par rôle
+    const markerColors = ROLE_COLORS;
+    
+    // Le rôle est donné par les marqueurs "role_marker" insérés dans la requête
+    let currentRole = 'main';
+    const seen = new Set();
     
     elements.forEach((element, index) => {
+        if (element.type === 'role_marker') {
+            currentRole = (element.tags && element.tags.role) || 'main';
+            return;
+        }
+        
+        // Un même élément peut sortir dans plusieurs jeux : garder le premier rôle
+        const key = `${element.type}/${element.id}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        
         let lat, lon;
         
-        // Déterminer les coordonnées selon le type d'élément
+        // Coordonnées : nodes directement, ways/relations via le centre (out center)
         if (element.type === 'node') {
             lat = element.lat;
             lon = element.lon;
-        } else if (element.type === 'way' && element.geometry) {
-            // Prendre le centre du way
-            const coords = element.geometry;
-            lat = coords.reduce((sum, coord) => sum + coord.lat, 0) / coords.length;
-            lon = coords.reduce((sum, coord) => sum + coord.lon, 0) / coords.length;
-        } else if (element.type === 'relation' && element.members) {
-            // Ignorer les relations pour l'instant
-            return;
+        } else if (element.center) {
+            lat = element.center.lat;
+            lon = element.center.lon;
         } else {
             return;
         }
@@ -876,27 +885,21 @@ function displayResults(data) {
             // Ajouter les coordonnées à l'élément pour la liste
             element.calculatedLat = lat;
             element.calculatedLon = lon;
-            element.resultIndex = validElementsCount - 1;
             
-            // Déterminer le type d'élément (principal ou complément)
-            const elementType = determineElementType(element, searchData);
+            const elementType = currentRole;
             element.elementType = elementType;
             
             validElements.push(element);
             
-            // Choisir la couleur du marqueur selon le type
-            const markerColor = markerColors[elementType] || 'blue';
+            const markerColor = markerColors[elementType] || markerColors.main;
             
-            // Créer le marqueur avec la couleur appropriée
-            const marker = L.marker([lat, lon], {
-                icon: L.icon({
-                    iconUrl: `https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-${markerColor}.png`,
-                    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-                    iconSize: [25, 41],
-                    iconAnchor: [12, 41],
-                    popupAnchor: [1, -34],
-                    shadowSize: [41, 41]
-                })
+            // Pastille colorée
+            const marker = L.circleMarker([lat, lon], {
+                radius: elementType === 'main' ? 8 : 6,
+                color: '#ffffff',
+                weight: 2,
+                fillColor: markerColor,
+                fillOpacity: 0.95
             });
             
             // Créer le popup
@@ -956,6 +959,10 @@ function displayResults(data) {
     if (bounds.length > 0) {
         map.fitBounds(bounds, { padding: [20, 20] });
     }
+    
+    // Résultats principaux d'abord, puis compléments (cohérence des index de zoom)
+    validElements.sort((a, b) => (a.elementType === 'main' ? 0 : 1) - (b.elementType === 'main' ? 0 : 1));
+    validElements.forEach((el, i) => { el.resultIndex = i; });
     
     // Afficher la liste des résultats
     populateResultsList(validElements);
@@ -1152,7 +1159,7 @@ function createResultRow(element, index, isComplement) {
     // Colonnes communes
     rowContent += `
         <td>
-            <div class="result-name" title="${name}">${name}</div>
+            <div class="result-name" title="${name}"><span class="role-dot" style="background:${ROLE_COLORS[element.elementType] || ROLE_COLORS.main}"></span>${name}</div>
         </td>
         <td>
             <div class="result-type">${typeLabel}</div>
@@ -1201,25 +1208,18 @@ function zoomToResult(resultIndex) {
     
     // Trouver et ouvrir le popup du marqueur correspondant
     markersLayer.eachLayer(marker => {
-        if (marker.elementData && marker.elementData.id === element.id) {
+        if (marker.elementData && marker.elementData.id === element.id && marker.elementData.type === element.type) {
             marker.openPopup();
             
-            // Effet visuel temporaire
-            const originalIcon = marker.getIcon();
-            const highlightIcon = L.icon({
-                iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-red.png',
-                shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-                iconSize: [25, 41],
-                iconAnchor: [12, 41],
-                popupAnchor: [1, -34],
-                shadowSize: [41, 41]
-            });
+            // Effet visuel temporaire : agrandir la pastille
+            const originalRadius = marker.getRadius();
+            marker.setStyle({ color: '#000000', weight: 3 });
+            marker.setRadius(originalRadius + 4);
+            marker.bringToFront();
             
-            marker.setIcon(highlightIcon);
-            
-            // Restaurer l'icône originale après 2 secondes
             setTimeout(() => {
-                marker.setIcon(originalIcon);
+                marker.setStyle({ color: '#ffffff', weight: 2 });
+                marker.setRadius(originalRadius);
             }, 2000);
         }
     });
@@ -2276,7 +2276,7 @@ function buildNewStyleQuery() {
     if (searchData.complements.length > 0) {
         // 1. D'abord trouver les compléments dans la zone (éléments de référence)
         searchData.complements.forEach((complement, index) => {
-            const complementName = getComplementVariableName(complement);
+            const complementName = getComplementVariableName(complement, index);
             query += `// ${index + 1}. Trouver les ${getConditionDescription(complement)} dans la zone\n`;
             query += '(\n';
             query += buildMainSearchQuery(complement);
@@ -2316,7 +2316,7 @@ function buildNewStyleQuery() {
         // Construire les filtres de proximité pour tous les compléments
         let proximityFilters = '';
         searchData.complements.forEach((complement, index) => {
-            const complementName = getComplementVariableName(complement);
+            const complementName = getComplementVariableName(complement, index);
             proximityFilters += `(around.${complementName}:${complement.distance})`;
         });
         
@@ -2332,21 +2332,25 @@ function buildNewStyleQuery() {
         }
         
         query += `)->.main_results;\n\n`;
-        
-        // 3. Sortir tous les résultats avec des tags pour les identifier
+
+        // 3. Sortir les résultats principaux, précédés d'un marqueur de rôle
         query += '// Sortir les résultats principaux\n';
+        query += 'make role_marker role="main";\nout;\n';
         query += '.main_results out center;\n\n';
-        
-        // 4. Sortir les compléments avec des tags pour les identifier
+
+        // 4. Sortir uniquement les compléments proches d'au moins un résultat principal
         searchData.complements.forEach((complement, index) => {
-            const complementName = getComplementVariableName(complement);
-            query += `// Sortir les ${getConditionDescription(complement)}\n`;
-            query += `.${complementName} out center;\n`;
+            const complementName = getComplementVariableName(complement, index);
+            query += `// Sortir les ${getConditionDescription(complement)} proches des résultats principaux\n`;
+            query += `nwr.${complementName}(around.main_results:${complement.distance})->.${complementName}_near;\n`;
+            query += `make role_marker role="complement${index + 1}";\nout;\n`;
+            query += `.${complementName}_near out center;\n`;
             if (index < searchData.complements.length - 1) query += '\n';
         });
     } else {
         // Si pas de compléments, recherche simple des éléments principaux
         query += '// 1. Trouver les éléments principaux dans la zone\n';
+        query += 'make role_marker role="main";\nout;\n';
         query += '(\n';
         query += buildMainSearchQuery(searchData.mainSearch);
         query += ');\nout center;';
@@ -2424,16 +2428,9 @@ function buildComplementQuery(complement) {
 }
 
 // Obtenir le nom de variable pour un complément
-function getComplementVariableName(complement) {
-    const { category, types } = complement;
-    
-    // Créer un nom de variable basé sur la catégorie et le type
-    if (types && types.length > 0) {
-        const firstType = types[0];
-        return `${firstType.replace(/[^a-zA-Z0-9]/g, '_')}s`;
-    } else {
-        return `${category.replace(/[^a-zA-Z0-9]/g, '_')}s`;
-    }
+function getComplementVariableName(complement, index) {
+    // Nom unique par position : évite que deux compléments de même type s'écrasent
+    return `comp${index + 1}`;
 }
 
 // Construire la requête pour la recherche principale avec référence
