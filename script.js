@@ -1,5 +1,5 @@
 // Version de l'application (affichée dans l'en-tête)
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.5.0';
 
 // Configuration globale
 let config = {};
@@ -26,6 +26,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         
         // Initialiser la carte
         initializeMap();
+        
+        // Serveur Overpass utilisé en premier
+        const servers = config.overpassServers || [];
+        if (servers.length > 0) {
+            setApiInfo(servers[0], servers.length > 1 ? `serveur principal, ${servers.length - 1} de secours` : 'serveur unique');
+        }
         
         // Initialiser les événements
         initializeEventListeners();
@@ -550,22 +556,70 @@ async function handleFormSubmit(event) {
         // Préparer les exports
         prepareExports();
         
+        // Résultats partiels : prévenir l'utilisateur
+        if (results.warning) showError(results.warning, 15000);
+        
     } catch (error) {
         console.error('Erreur lors de la recherche:', error);
-        showError('Erreur lors de la recherche: ' + error.message);
+        // Ne pas laisser affichés les résultats d'une recherche précédente
+        clearResults();
+        hideResultsList();
+        showError('Erreur lors de la recherche : ' + error.message, 15000);
     } finally {
         showLoading(false);
     }
 }
 
-// Exécuter la requête Overpass
+// Afficher l'URL de l'API Overpass et son état dans l'interface
+function setApiInfo(url, status, state) {
+    const urlEl = document.getElementById('apiUrl');
+    const statusEl = document.getElementById('apiStatus');
+    if (urlEl) urlEl.textContent = url;
+    if (statusEl) {
+        statusEl.textContent = status ? `(${status})` : '';
+        statusEl.className = `api-status${state ? ' api-status-' + state : ''}`;
+    }
+}
+
+// Nom court d'un serveur (pour les messages)
+function serverHost(url) {
+    try { return new URL(url).host; } catch (e) { return url; }
+}
+
+// Extraire le message d'erreur d'une page HTML renvoyée par Overpass
+function extractOverpassHtmlError(text) {
+    const match = text.match(/<strong[^>]*>\s*Error\s*<\/strong>\s*:?\s*([\s\S]*?)<\/p>/i);
+    if (!match) return '';
+    const message = match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    return message.length > 80 ? message.slice(0, 80) + '…' : message;
+}
+
+// Traduire une remarque d'erreur Overpass en message clair
+function explainOverpassRemark(remark) {
+    if (/timed out|timeout/i.test(remark)) {
+        return 'la requête a dépassé le temps limite (25 s). Réduisez la zone, le nombre de types ou les distances, puis réessayez';
+    }
+    if (/out of memory|memory/i.test(remark)) {
+        return 'la requête demande trop de mémoire au serveur. Réduisez la zone ou le nombre de types';
+    }
+    return remark;
+}
+
+// Exécuter la requête Overpass (bascule sur le serveur suivant en cas d'échec)
 async function executeOverpassQuery(query) {
     const servers = config.overpassServers || ['https://overpass-api.de/api/interpreter'];
-    
-    for (let serverUrl of servers) {
+    const failures = []; // serveurs qui n'ont pas répondu correctement, avec la raison
+    const failureText = () => failures.length ? ` ; ${failures.map(f => `${f.host} : ${f.reason}`).join(' ; ')}` : '';
+
+    for (let i = 0; i < servers.length; i++) {
+        const serverUrl = servers[i];
+        const role = i === 0 ? 'serveur principal' : `serveur de secours ${i}`;
+        let text;
+
         try {
             console.log(`Tentative de requête sur ${serverUrl}`);
-            
+            setApiInfo(serverUrl, `requête en cours, ${role}${failureText()}`, 'pending');
+
             const response = await fetch(serverUrl, {
                 method: 'POST',
                 headers: {
@@ -573,27 +627,55 @@ async function executeOverpassQuery(query) {
                 },
                 body: `data=${encodeURIComponent(query)}`
             });
-            
+            text = await response.text();
+
             if (!response.ok) {
-                throw new Error(`Erreur HTTP: ${response.status}`);
+                const detail = extractOverpassHtmlError(text);
+                const reason = response.status === 429 ? 'trop de requêtes (HTTP 429)'
+                    : response.status === 504 ? 'serveur surchargé (HTTP 504)'
+                    : `HTTP ${response.status}`;
+                throw new Error(detail ? `${reason} : ${detail}` : reason);
             }
-            
-            const data = await response.json();
-            
-            if (data.elements) {
-                console.log(`Requête réussie sur ${serverUrl}, ${data.elements.length} éléments trouvés`);
-                return data;
-            } else {
-                throw new Error('Réponse invalide du serveur');
-            }
-            
         } catch (error) {
             console.warn(`Échec sur ${serverUrl}:`, error);
-            if (serverUrl === servers[servers.length - 1]) {
-                throw new Error('Tous les serveurs Overpass sont indisponibles');
-            }
+            failures.push({ host: serverHost(serverUrl), reason: error.message === 'Failed to fetch' ? 'injoignable' : error.message });
+            continue;
         }
+
+        // Réponse 200 mais pas du JSON : page d'erreur HTML (serveur en panne)
+        let data;
+        try {
+            data = JSON.parse(text);
+        } catch (e) {
+            const detail = extractOverpassHtmlError(text);
+            failures.push({ host: serverHost(serverUrl), reason: `en panne${detail ? ` (${detail})` : ''}` });
+            console.warn(`Réponse non JSON sur ${serverUrl}`, detail);
+            continue;
+        }
+
+        if (!Array.isArray(data.elements)) {
+            failures.push({ host: serverHost(serverUrl), reason: 'réponse invalide' });
+            continue;
+        }
+
+        // Erreur d'exécution signalée par Overpass dans le champ "remark"
+        const remark = data.remark || '';
+        if (/error|timed out|out of memory/i.test(remark)) {
+            const hasData = data.elements.some(e => e.type !== 'role_marker');
+            if (!hasData) {
+                setApiInfo(serverUrl, `erreur Overpass, ${role}${failureText()}`, 'error');
+                throw new Error(`Overpass n'a pas pu exécuter la requête : ${explainOverpassRemark(remark)}. (Message du serveur : ${remark})`);
+            }
+            data.warning = `Résultats incomplets : ${explainOverpassRemark(remark)}.`;
+        }
+
+        console.log(`Requête réussie sur ${serverUrl}, ${data.elements.length} éléments`);
+        setApiInfo(serverUrl, `a répondu, ${role}${failureText()}`, data.warning ? 'pending' : 'ok');
+        return data;
     }
+
+    setApiInfo(servers.join(' , '), `aucun serveur n'a répondu${failureText()}`, 'error');
+    throw new Error(`Aucun serveur Overpass n'a répondu${failureText()}`);
 }
 
 // Couleurs des pastilles par rôle
@@ -1231,6 +1313,7 @@ function downloadFile(content, mimeType, fileName) {
 function exportJSON(elements) {
     const jsonReport = {
         application: `OSINTMap v${APP_VERSION}`,
+        overpassServer: document.getElementById('apiUrl')?.textContent || '',
         timestamp: new Date().toISOString(),
         query: document.getElementById('queryDisplay').textContent,
         criteria: lastSearch,
@@ -1334,7 +1417,7 @@ function showLoading(show) {
 }
 
 // Afficher un message d'erreur
-function showError(message) {
+function showError(message, duration = 5000) {
     const existingError = document.querySelector('.error-message');
     if (existingError) {
         existingError.remove();
@@ -1350,7 +1433,7 @@ function showError(message) {
     
     setTimeout(() => {
         errorDiv.remove();
-    }, 5000);
+    }, duration);
 }
 
 // Afficher un message de succès

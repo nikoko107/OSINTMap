@@ -1140,3 +1140,26 @@ input:focus {
     font-size: 0.9em;
     font-style: italic;
 }
+
+/* URL de l'API Overpass utilisée */
+.api-info {
+    margin: 0 0 10px 0;
+    font-size: 13px;
+    color: #444;
+    word-break: break-all;
+}
+
+.api-info code {
+    background: #eef1f4;
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+.api-status {
+    font-size: 12px;
+    color: #6c757d;
+}
+
+.api-status-pending { color: #b8860b; }
+.api-status-ok { color: #2e9e44; }
+.api-status-error { color: #dc3545; }
